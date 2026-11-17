@@ -114,6 +114,8 @@ class JsonStoreCore:
             "set_id": None, "reminder_type": "", "card_ok": False, "reminder_confirmed": False,
             "write_date": "", "log_time": "",
             "cancelled": False, "cancelled_at": "", "cancel_source": "", "set_name": "",
+            # 参考手册网页地址：[{url, label}]，供本地工具爬取导出 PDF
+            "manuals": [],
         },
         "set": {
             "id": None, "name": "", "description": "", "category": "机体",
@@ -121,6 +123,7 @@ class JsonStoreCore:
             "tools_confirmed": False, "materials_confirmed": False,
             "reminder_type": "", "card_ok": False, "reminder_confirmed": False,
             "log_time": "",
+            "manuals": [],
         },
         "aircraft": {
             "id": None, "reg": "", "model": "", "engine": "",
@@ -131,10 +134,11 @@ class JsonStoreCore:
     # 字段映射表（用于变更检测）
     _CARD_FIELDS: ClassVar[list] = ["task_code", "task_name", "category", "task_type", "remark",
                     "tools", "materials", "tools_confirmed", "materials_confirmed",
-                    "set_id", "reminder_type", "card_ok", "reminder_confirmed", "write_date"]
+                    "set_id", "reminder_type", "card_ok", "reminder_confirmed", "write_date",
+                    "manuals"]
     _SET_FIELDS: ClassVar[list] = ["name", "description", "category", "tools", "materials",
                    "tools_confirmed", "materials_confirmed",
-                   "reminder_type", "card_ok", "reminder_confirmed"]
+                   "reminder_type", "card_ok", "reminder_confirmed", "manuals"]
     _AIRCRAFT_FIELDS: ClassVar[list] = ["reg", "model", "engine", "fsn", "msn", "apu"]
 
     def _norm(self, d, kind):

@@ -1,5 +1,7 @@
 """JsonStore 业务方法：工卡 / 工卡组 / 飞机信息 CRUD + 工卡组同步。"""
 
+import copy
+
 from ...config import CATEGORIES
 from .core import JsonStoreCore, _today_iso
 
@@ -94,6 +96,7 @@ class CardStore(JsonStoreCore):
                 "remark": remark,
                 "tools": [],
                 "materials": [],
+                "manuals": [],
                 "tools_confirmed": False,
                 "materials_confirmed": False,
                 "set_id": None,
@@ -123,7 +126,8 @@ class CardStore(JsonStoreCore):
             for key in ("task_code", "task_name", "category",
                         "task_type", "remark", "tools", "materials",
                         "set_id", "tools_confirmed", "materials_confirmed",
-                        "reminder_type", "card_ok", "reminder_confirmed", "write_date"):
+                        "reminder_type", "card_ok", "reminder_confirmed", "write_date",
+                        "manuals"):
                 if key in kwargs:
                     card[key] = kwargs[key]
 
@@ -294,6 +298,7 @@ class CardStore(JsonStoreCore):
                 "category": category,
                 "tools": [],
                 "materials": [],
+                "manuals": [],
                 "tools_confirmed": False,
                 "materials_confirmed": False,
                 "reminder_type": reminder_type,
@@ -316,7 +321,7 @@ class CardStore(JsonStoreCore):
             old_set = dict(set)  # 变更前快照
             for key in ("name", "description", "category", "tools",
                          "materials", "tools_confirmed", "materials_confirmed",
-                         "reminder_type", "card_ok", "reminder_confirmed"):
+                         "reminder_type", "card_ok", "reminder_confirmed", "manuals"):
                 if key in kwargs and kwargs[key] is not None:
                     set[key] = kwargs[key]
 
@@ -492,7 +497,7 @@ class CardStore(JsonStoreCore):
     # ---------- 工卡组同步 ----------
 
     def sync_set_to_cards(self, set_id: int) -> None:
-        """将工卡组的分类/工具/航材/提醒字段同步到组内所有卡。
+        """将工卡组的分类/工具/航材/参考手册/提醒字段同步到组内所有卡。
 
         属人工操作链（工卡组保存触发）：成员卡刷新 log_time，并记 1 条汇总日志；
         组内无卡（N=0）时跳过刷时间与日志。
@@ -509,14 +514,14 @@ class CardStore(JsonStoreCore):
             if not members:
                 return
             synced_fields = []
-            for field in ("category", "tools", "materials",
+            for field in ("category", "tools", "materials", "manuals",
                           "tools_confirmed", "materials_confirmed",
                           "card_ok", "reminder_type", "reminder_confirmed"):
                 if field not in set:
                     continue
                 synced_fields.append(field)
                 for card in members:
-                    card[field] = set[field]
+                    card[field] = copy.deepcopy(set[field])
             today = _today_iso()
             for card in members:
                 card["log_time"] = today

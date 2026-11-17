@@ -91,3 +91,6 @@ uv.lock
 .zcode/
 docs/superpowers/.zcode/
 .mimosa/
+# ----- AirNavX 凭据（明文，禁止提交）-----
+.access_code
+**/.access_code

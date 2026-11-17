@@ -100,6 +100,16 @@ AMRO_CARD_FLEET: str = os.getenv("AMRO_CARD_FLEET", "A320")  # 工卡版本清�
 # 库存查询输出暂存目录（gitignore 已忽略）
 OUTPUT_DIR: Path = BASE_DIR / os.getenv("OUTPUT_DIR", "output")
 
+# ---------- AirNavX 参考手册导出 ----------
+# AirNavX 站点根地址（唯一来源）：既用于表单校验参考手册地址，也下发给本地工具作登录入口。
+# 登录必须走本入口拿会话 Cookie —— 直接打开文档 URL 同样会被 Access code 拦截，
+# 因此本地工具不能省掉这一步（实测：全新会话直连文档页会停在登录页）。
+# 改 HTTPS 或换域名时只改此环境变量，无需改代码。
+AIRNAV_BASE_URL: str = os.getenv(
+    "AIRNAV_BASE_URL", "http://tp3.sichuanair.com:8000/airnavx").rstrip("/")
+# 参考手册地址前缀白名单：工卡/工卡组保存的手册 URL 必须以其开头，避免误填外链。
+AIRNAV_URL_PREFIX: str = AIRNAV_BASE_URL + "/"
+
 # 自动创建 cookie 目录
 AMRO_COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

@@ -160,3 +160,55 @@
     {% endif %}
 </tr>
 {% endmacro %}
+
+
+{% macro manual_table(manuals, editable=true, show_delete=true) %}
+<div class="table-responsive">
+    <table class="table table-bordered table-sm mb-0" id="manualTable">
+        <thead>
+            <tr>
+                <th style="width:62%">参考手册网页地址</th>
+                <th style="width:30%">备注</th>
+                {% if editable and show_delete %}<th style="width:8%">操作</th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% if manuals %}
+            {% for m in manuals %}
+            {{ manual_row(m.url, m.label, editable, show_delete) }}
+            {% endfor %}
+            {% elif not editable %}
+            <tr><td colspan="3" class="text-muted text-center py-2">无</td></tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}
+
+
+{% macro manual_row(url, label, editable=true, show_delete=true) %}
+<tr>
+    <td>
+        {% if editable %}
+        <input type="text" class="form-control form-control-sm" name="manual_url[]"
+               value="{{ url }}" placeholder="http://tp3.sichuanair.com:8000/airnavx/document/...">
+        {% else %}
+        {{ url }}
+        {% endif %}
+    </td>
+    <td>
+        {% if editable %}
+        <input type="text" class="form-control form-control-sm" name="manual_label[]"
+               value="{{ label }}" placeholder="备注（可选）">
+        {% else %}
+        {{ label }}
+        {% endif %}
+    </td>
+    {% if editable and show_delete %}
+    <td class="text-center">
+        <button type="button" class="btn btn-outline-danger btn-sm"
+                aria-label="删除此行" onclick="this.closest('tr').remove()">&times;</button>
+    </td>
+    {% endif %}
+</tr>
+{% endmacro %}

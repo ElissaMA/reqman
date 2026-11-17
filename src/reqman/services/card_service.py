@@ -95,7 +95,8 @@ class CardService:
                  tools_confirmed: bool = False,
                  materials_confirmed: bool = False,
                  reminder_type: str = "", reminder_confirmed: bool = False,
-                 write_date: str = "", card_ok: bool = False) -> dict:
+                 write_date: str = "", card_ok: bool = False,
+                 manuals: list[dict] | None = None) -> dict:
         """新增工卡。code 重复时抛出 ServiceError"""
         if is_blank(task_code):
             raise ServiceError("工卡号不能为空", "task_code")
@@ -110,6 +111,8 @@ class CardService:
             updates["tools"] = tools
         if materials:
             updates["materials"] = materials
+        if manuals:
+            updates["manuals"] = manuals
         updates["tools_confirmed"] = tools_confirmed
         updates["materials_confirmed"] = materials_confirmed
         updates["reminder_type"] = reminder_type
@@ -154,7 +157,8 @@ class CardService:
                      tools_confirmed: bool = False,
                      materials_confirmed: bool = False,
                      reminder_type: str = "", reminder_confirmed: bool = False,
-                     card_ok: bool = False) -> dict:
+                     card_ok: bool = False,
+                     manuals: list[dict] | None = None) -> dict:
         """新增工卡组。所有组内工卡地位平等，共享工具/航材需求"""
         if is_blank(name):
             raise ServiceError("工卡组名称不能为空", "name")
@@ -167,6 +171,8 @@ class CardService:
             updates["tools"] = tools
         if materials:
             updates["materials"] = materials
+        if manuals:
+            updates["manuals"] = manuals
         updates["tools_confirmed"] = tools_confirmed
         updates["materials_confirmed"] = materials_confirmed
         updates["reminder_type"] = reminder_type
@@ -191,7 +197,8 @@ class CardService:
                          materials_confirmed: bool | None = None,
                          reminder_type: str | None = None,
                          reminder_confirmed: bool | None = None,
-                         card_ok: bool | None = None) -> dict:
+                         card_ok: bool | None = None,
+                         manuals: list[dict] | None = None) -> dict:
         """更新工卡组，保存后自动同步工具/航材"""
         set = self.store.get_set(set_id)
         if set is None:
@@ -218,6 +225,8 @@ class CardService:
             updates["reminder_confirmed"] = reminder_confirmed
         if card_ok is not None:
             updates["card_ok"] = card_ok
+        if manuals is not None:
+            updates["manuals"] = manuals
 
         if updates:
             self.store.update_set(set_id, **updates)
