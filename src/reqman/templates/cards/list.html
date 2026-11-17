@@ -194,6 +194,18 @@ function showDetail(id) {
     h += '<span class="small text-muted">航材确认状态：'
         + (d.materials_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
         + '</span></div>';
+    // 参考手册区块（只读展示已保存的 AirNavX 地址）
+    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4D6; 参考手册</label>';
+    if (d.manuals && d.manuals.length) {
+        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:62%">网页地址</th><th>备注</th></tr></thead><tbody>';
+        d.manuals.forEach(function(m) {
+            h += '<tr><td class="text-break small">' + (escapeHtml(m.url) || '') + '</td><td>' + (escapeHtml(m.label) || '—') + '</td></tr>';
+        });
+        h += '</tbody></table>';
+    } else {
+        h += '<p class="text-muted small mb-2">参考手册：无</p>';
+    }
+    h += '</div>';
     // 底部备注
     h += '<div class="mb-0"><label class="form-label small fw-bold">备注</label><div class="text-muted">'
         + (escapeHtml(d.remark) || '—') + '</div></div>';

@@ -10,7 +10,13 @@ from ...utils.error_handlers import ValidationError, is_ajax
 from ...utils.response import api_error, api_success
 from ...utils.validators import validate_required
 from . import cards_bp
-from .helpers import _parse_and_validate_tools_mats, _parse_reminder, _set_form_render_kwargs
+from .helpers import (
+    _form_error,
+    _parse_and_validate_tools_mats,
+    _parse_manuals,
+    _parse_reminder,
+    _set_form_render_kwargs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +37,7 @@ def card_sets():
                 "category": set.get("category", ""),
                 "tools": set.get("tools", []),
                 "materials": set.get("materials", []),
+                "manuals": set.get("manuals", []),
                 "tools_confirmed": set.get("tools_confirmed", False),
                 "materials_confirmed": set.get("materials_confirmed", False),
                 "reminder_type": set.get("reminder_type", ""),
@@ -69,12 +76,19 @@ def card_set_new():
                     return api_error(msg, status_code=200)
                 flash(msg, "error")
                 return redirect("/card/sets/new")
-            tools, materials, tools_confirmed, materials_confirmed, err = _parse_and_validate_tools_mats("/card/sets/new")
+            tools, materials, tools_confirmed, materials_confirmed, err, efield = \
+                _parse_and_validate_tools_mats()
             if err:
-                return err
-            reminder_type, reminder_confirmed, rerr = _parse_reminder()
+                return _form_error(err, efield, "cards/set_form.html", "/card/sets/new",
+                                   _set_form_render_kwargs(request.form, set=None, edit_mode=False))
+            reminder_type, reminder_confirmed, rerr, rfield = _parse_reminder()
             if rerr:
-                return rerr
+                return _form_error(rerr, rfield, "cards/set_form.html", "/card/sets/new",
+                                   _set_form_render_kwargs(request.form, set=None, edit_mode=False))
+            manuals, merr, mfield = _parse_manuals()
+            if merr:
+                return _form_error(merr, mfield, "cards/set_form.html", "/card/sets/new",
+                                   _set_form_render_kwargs(request.form, set=None, edit_mode=False))
             current_app.extensions['card_service'].add_card_set(
                 name=request.form.get("name", ""),
                 description=request.form.get("description", ""),
@@ -82,6 +96,7 @@ def card_set_new():
                 card_codes=card_codes,
                 tools=tools,
                 materials=materials,
+                manuals=manuals,
                 tools_confirmed=tools_confirmed,
                 materials_confirmed=materials_confirmed,
                 reminder_type=reminder_type,
@@ -109,6 +124,7 @@ def card_set_new():
     return render_template("cards/set_form.html",
                            set=None,
                            set_card_codes=[],
+                           tools=[], materials=[], manuals=[],
                            categories=CATEGORIES,
                            usage_types=USAGE_TYPES,
                            reminder_types=REMINDER_TYPES)
@@ -136,12 +152,19 @@ def card_set_edit(set_id):
                     return api_error(msg, status_code=200)
                 flash(msg, "error")
                 return redirect(f"/card/sets/{set_id}/edit")
-            tools, materials, tools_confirmed, materials_confirmed, err = _parse_and_validate_tools_mats(f"/card/sets/{set_id}/edit")
+            tools, materials, tools_confirmed, materials_confirmed, err, efield = \
+                _parse_and_validate_tools_mats()
             if err:
-                return err
-            reminder_type, reminder_confirmed, rerr = _parse_reminder()
+                return _form_error(err, efield, "cards/set_form.html", f"/card/sets/{set_id}/edit",
+                                   _set_form_render_kwargs(request.form, set=set, edit_mode=True))
+            reminder_type, reminder_confirmed, rerr, rfield = _parse_reminder()
             if rerr:
-                return rerr
+                return _form_error(rerr, rfield, "cards/set_form.html", f"/card/sets/{set_id}/edit",
+                                   _set_form_render_kwargs(request.form, set=set, edit_mode=True))
+            manuals, merr, mfield = _parse_manuals()
+            if merr:
+                return _form_error(merr, mfield, "cards/set_form.html", f"/card/sets/{set_id}/edit",
+                                   _set_form_render_kwargs(request.form, set=set, edit_mode=True))
             current_app.extensions['card_service'].update_card_set(
                 set_id,
                 name=request.form.get("name", set.get("name", "")),
@@ -150,6 +173,7 @@ def card_set_edit(set_id):
                 card_codes=card_codes,
                 tools=tools,
                 materials=materials,
+                manuals=manuals,
                 tools_confirmed=tools_confirmed,
                 materials_confirmed=materials_confirmed,
                 reminder_type=reminder_type,
@@ -179,6 +203,9 @@ def card_set_edit(set_id):
     return render_template("cards/set_form.html",
                            set=set,
                            set_card_codes=set_card_codes,
+                           tools=set.get("tools", []),
+                           materials=set.get("materials", []),
+                           manuals=set.get("manuals", []),
                            categories=CATEGORIES,
                            usage_types=USAGE_TYPES,
                            reminder_types=REMINDER_TYPES)

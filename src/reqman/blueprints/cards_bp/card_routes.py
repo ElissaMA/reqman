@@ -11,7 +11,14 @@ from ...utils.error_handlers import ValidationError, is_ajax
 from ...utils.response import api_error, api_success
 from ...utils.validators import validate_required
 from . import cards_bp
-from .helpers import _card_form_render_kwargs, _parse_and_validate_tools_mats, _parse_reminder, _parse_write_date
+from .helpers import (
+    _card_form_render_kwargs,
+    _form_error,
+    _parse_and_validate_tools_mats,
+    _parse_manuals,
+    _parse_reminder,
+    _parse_write_date,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +68,19 @@ def card_new():
 
             task_name = validate_required(request.form, "task_name", "工卡名称")
 
-            tools, materials, tools_confirmed, materials_confirmed, err = _parse_and_validate_tools_mats("/card/new")
+            tools, materials, tools_confirmed, materials_confirmed, err, efield = \
+                _parse_and_validate_tools_mats()
             if err:
-                return err
-            reminder_type, reminder_confirmed, rerr = _parse_reminder()
+                return _form_error(err, efield, "cards/form.html", "/card/new",
+                                   _card_form_render_kwargs(request.form, card=None, edit_mode=False))
+            reminder_type, reminder_confirmed, rerr, rfield = _parse_reminder()
             if rerr:
-                return rerr
+                return _form_error(rerr, rfield, "cards/form.html", "/card/new",
+                                   _card_form_render_kwargs(request.form, card=None, edit_mode=False))
+            manuals, merr, mfield = _parse_manuals()
+            if merr:
+                return _form_error(merr, mfield, "cards/form.html", "/card/new",
+                                   _card_form_render_kwargs(request.form, card=None, edit_mode=False))
             current_app.extensions['card_service'].add_card(
                 task_code=task_code,
                 task_name=task_name,
@@ -75,6 +89,7 @@ def card_new():
                 remark=request.form.get("remark", ""),
                 tools=tools,
                 materials=materials,
+                manuals=manuals,
                 tools_confirmed=tools_confirmed,
                 materials_confirmed=materials_confirmed,
                 reminder_type=reminder_type,
@@ -106,7 +121,7 @@ def card_new():
     prefill_category = request.args.get("category", "")
     prefill_task_type = request.args.get("task_type", "")
     return render_template("cards/form.html",
-                           card=None, tools=[], materials=[],
+                           card=None, tools=[], materials=[], manuals=[],
                            categories=CATEGORIES, task_types=TASK_TYPES,
                            usage_types=USAGE_TYPES, edit_mode=False,
                            prefill_code=prefill_code, prefill_name=prefill_name,
@@ -136,12 +151,19 @@ def card_edit(card_id):
     if request.method == "POST":
         try:
             task_name = validate_required(request.form, "task_name", "工卡名称")
-            tools, materials, tools_confirmed, materials_confirmed, err = _parse_and_validate_tools_mats(f"/card/{card_id}/edit")
+            tools, materials, tools_confirmed, materials_confirmed, err, efield = \
+                _parse_and_validate_tools_mats()
             if err:
-                return err
-            reminder_type, reminder_confirmed, rerr = _parse_reminder()
+                return _form_error(err, efield, "cards/form.html", f"/card/{card_id}/edit",
+                                   _card_form_render_kwargs(request.form, card=card, edit_mode=True))
+            reminder_type, reminder_confirmed, rerr, rfield = _parse_reminder()
             if rerr:
-                return rerr
+                return _form_error(rerr, rfield, "cards/form.html", f"/card/{card_id}/edit",
+                                   _card_form_render_kwargs(request.form, card=card, edit_mode=True))
+            manuals, merr, mfield = _parse_manuals()
+            if merr:
+                return _form_error(merr, mfield, "cards/form.html", f"/card/{card_id}/edit",
+                                   _card_form_render_kwargs(request.form, card=card, edit_mode=True))
             current_app.extensions['card_service'].update_card(
                 card_id,
                 task_code=request.form.get("task_code", card["task_code"]),
@@ -151,6 +173,7 @@ def card_edit(card_id):
                 remark=request.form.get("remark", ""),
                 tools=tools,
                 materials=materials,
+                manuals=manuals,
                 tools_confirmed=tools_confirmed,
                 materials_confirmed=materials_confirmed,
                 reminder_type=reminder_type,
@@ -181,6 +204,7 @@ def card_edit(card_id):
                            card=card,
                            tools=card.get("tools", []),
                            materials=card.get("materials", []),
+                           manuals=card.get("manuals", []),
                            categories=CATEGORIES,
                            task_types=TASK_TYPES,
                            usage_types=USAGE_TYPES,

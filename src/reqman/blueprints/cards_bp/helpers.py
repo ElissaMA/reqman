@@ -3,9 +3,9 @@
 import logging
 from datetime import datetime
 
-from flask import current_app, flash, redirect, request
+from flask import current_app, flash, redirect, render_template, request
 
-from ...config import CATEGORIES, REMINDER_TYPES, TASK_TYPES, USAGE_TYPES
+from ...config import AIRNAV_URL_PREFIX, CATEGORIES, REMINDER_TYPES, TASK_TYPES, USAGE_TYPES
 from ...services.card_service import ServiceError
 from ...utils.error_handlers import ValidationError, is_ajax, safe_referrer
 from ...utils.response import api_error
@@ -13,39 +13,75 @@ from ...utils.response import api_error
 logger = logging.getLogger(__name__)
 
 
-def _parse_and_validate_tools_mats(redirect_url):
-    """解析并验证工具/航材，失败时返回 (None, None, None, None, error_response)。"""
+def _parse_manuals():
+    """解析参考手册地址列表，返回 (manuals, error_msg, error_field)。
+
+    表单字段：manual_url[] 与 manual_label[] 按序配对。
+    校验：非空、前缀必须是本单位 AirNavX（config.AIRNAV_URL_PREFIX，可用环境变量
+    覆盖）、同一 URL 去重（保留首条）。
+    """
+    prefix = current_app.config.get("AIRNAV_URL_PREFIX") or AIRNAV_URL_PREFIX
+    urls = request.form.getlist("manual_url[]")
+    labels = request.form.getlist("manual_label[]")
+    manuals, seen = [], set()
+    for index, raw in enumerate(urls):
+        url = (raw or "").strip()
+        if not url:
+            continue
+        if not url.startswith(prefix):
+            return None, f"第 {index + 1} 条参考手册地址无效：须以 {prefix} 开头", "manual_url"
+        if url in seen:
+            continue
+        seen.add(url)
+        label = (labels[index] if index < len(labels) else "") or ""
+        manuals.append({"url": url, "label": label.strip()})
+    return manuals, None, None
+
+
+def _parse_and_validate_tools_mats():
+    """解析并验证工具/航材。
+
+    返回 (tools, materials, tools_confirmed, materials_confirmed, error_msg)。
+    error_msg 为**错误文案**而非响应对象：由路由决定「AJAX 返回 JSON」
+    还是「非 AJAX 重渲染表单」——后者才能回填用户已填内容（否则 302 重定向
+    会让整张长表单内容全部丢失，回填函数也就形同空转）。
+    """
     tools, materials = current_app.extensions['card_service'].parse_tools_mats(request.form)
     tools_confirmed = bool(tools) or (not tools and bool(request.form.get("confirm_no_tools")))
     materials_confirmed = bool(materials) or (not materials and bool(request.form.get("confirm_no_mats")))
 
     if not tools and not tools_confirmed:
-        msg = "请添加工具或确认无工具"
-        if is_ajax():
-            return None, None, None, None, api_error(msg, status_code=200)
-        flash(msg, "error")
-        return None, None, None, None, redirect(redirect_url)
+        return None, None, None, None, "请添加工具或确认无工具", "tool_name"
     if not materials and not materials_confirmed:
-        msg = "请添加航材或确认无航材"
-        if is_ajax():
-            return None, None, None, None, api_error(msg, status_code=200)
-        flash(msg, "error")
-        return None, None, None, None, redirect(redirect_url)
+        return None, None, None, None, "请添加航材或确认无航材", "mat_name"
 
-    return tools, materials, tools_confirmed, materials_confirmed, None
+    return tools, materials, tools_confirmed, materials_confirmed, None, None
 
 
 def _parse_reminder():
-    """解析提醒字段并校验：提醒类型非空 或 确认无需提醒。"""
+    """解析提醒字段并校验：提醒类型非空 或 确认无需提醒。
+
+    返回 (reminder_type, reminder_confirmed, error_msg, error_field)。
+    """
     reminder_type = request.form.get("reminder_type", "").strip()
     reminder_confirmed = bool(reminder_type) or (not reminder_type and bool(request.form.get("confirm_no_reminder")))
     if not reminder_type and not reminder_confirmed:
-        msg = "请选择提醒类型或确认无需提醒"
-        if is_ajax():
-            return None, None, api_error(msg, status_code=200)
-        flash(msg, "error")
-        return None, None, redirect(safe_referrer("/card/list"))
-    return reminder_type, reminder_confirmed, None
+        return None, None, "请选择提醒类型或确认无需提醒", "reminder_type"
+    return reminder_type, reminder_confirmed, None, None
+
+
+def _form_error(message, field, template, redirect_target, render_kwargs):
+    """校验失败的统一处理：AJAX 回 JSON，非 AJAX 重渲染表单并回填。
+
+    非 AJAX 必须重渲染而非 302——否则用户在长表单里填的工具/航材/手册
+    会全部丢失（这正是 *_form_render_kwargs 存在的目的）。
+    """
+    if is_ajax():
+        return api_error(message, status_code=200, field=field)
+    flash(message, "error")
+    if template:
+        return render_template(template, **render_kwargs)
+    return redirect(safe_referrer(redirect_target))
 
 
 def _parse_write_date() -> str:
@@ -92,10 +128,21 @@ def _card_form_render_kwargs(form, card=None, edit_mode=False):
     except ServiceError:
         tools, materials = [], []
 
+    # 校验失败重渲染时回填参考手册（尽力解析，非法 URL 也原样带回供用户修正）
+    manuals_for_render = []
+    render_urls = form.getlist("manual_url[]")
+    render_labels = form.getlist("manual_label[]")
+    for i, raw in enumerate(render_urls):
+        url = (raw or "").strip()
+        if url:
+            label = (render_labels[i] if i < len(render_labels) else "") or ""
+            manuals_for_render.append({"url": url, "label": label.strip()})
+
     return {
         "card": card_for_render,
         "tools": tools,
         "materials": materials,
+        "manuals": manuals_for_render,
         "categories": CATEGORIES,
         "task_types": TASK_TYPES,
         "usage_types": USAGE_TYPES,
@@ -132,9 +179,30 @@ def _set_form_render_kwargs(form, set=None, edit_mode=False):
     code_map = {c["task_code"]: c.get("task_name", "") for c in all_cards}
     set_card_codes = [{"code": c, "name": code_map.get(c, "")} for c in codes]
 
+    # 校验失败重渲染时回填三块动态表格。
+    # 模板已统一为「路由传参」（tables.tool_table(tools) 等），故三者都要回填，
+    # 否则失败重渲染后用户已填的工具/航材/手册会全部丢失。
+    tools, materials = [], []
+    try:
+        tools, materials = current_app.extensions['card_service'].parse_tools_mats(form)
+    except ServiceError:
+        tools, materials = [], []
+
+    manuals_for_render = []
+    render_urls = form.getlist("manual_url[]")
+    render_labels = form.getlist("manual_label[]")
+    for i, raw in enumerate(render_urls):
+        url = (raw or "").strip()
+        if url:
+            label = (render_labels[i] if i < len(render_labels) else "") or ""
+            manuals_for_render.append({"url": url, "label": label.strip()})
+
     return {
         "set": set_for_render,
         "set_card_codes": set_card_codes,
+        "tools": tools,
+        "materials": materials,
+        "manuals": manuals_for_render,
         "categories": CATEGORIES,
         "usage_types": USAGE_TYPES,
         "reminder_types": REMINDER_TYPES,
