@@ -57,6 +57,22 @@ python src/reqman/app.py       # 或双击 start.bat
 > 本机必须能访问 AMRO（公司网络或 VPN）；若表头提示“网关拦截请求（HTTP 403）”，说明当前网络出口不可达 AMRO，排查可用 `python scripts/amro_diag.py`。
 > **每换一次服务器或重新下载配置包，都要重新运行一次 `register_protocol.bat`**：一键登录协议记录的是配置包目录的绝对路径，不重注册会继续调用旧配置包（报 `All connection attempts failed`）。脚本窗口会打印 `[目标服务器] <地址>`，可据此确认上传目标。
 
+### 参考手册 PDF 导出（AirNavX）
+
+工卡与工卡组可各存多条「参考手册网页地址」；在需求单预览页按专业一键导出为 PDF。
+
+1. 「工卡信息」/「工卡组信息」编辑时，在**参考手册**区新增地址（须以 `http://tp3.sichuanair.com:8000/airnavx/` 开头，自动去重）。
+   工卡组的参考手册会**随分类/工具/航材一并同步到组内每张工卡**（组保存即覆盖子卡同名项，与工具/航材同口径）。
+2. 首次使用：点预览页「下载参考手册」旁的配置包 `airnav_manuals_setup.zip`（或访问 `/generate/manuals-package`），解压后运行 `register_protocol.bat` 注册 `ReqManManuals://` 协议（**独立于 AMRO 的 `ReqManLogin`，互不覆盖**）。
+3. 需求单预览页「下载参考手册」下拉 → 选专业（显示该专业手册条数，为 0 置灰）→ 自动唤起本地工具导出。
+
+输出：`桌面/定检参考手册（B-1822 45A 发动机）<日期>/发动机/<工卡组或工卡号>/<章节号>.pdf`，并打包同名 ZIP。
+
+> **爬取在本地 Windows 执行**，服务器只存地址、不装 playwright、不存 PDF。
+> 本地需能访问 AirNavX（公司网络/VPN）；凭据从项目根 `.access_code` 或环境变量 `AIRNAV_ACCESS_CODE` 读取。
+> 每次导出会**清洗 URL 中的飞机参数**并用页面下拉按 `MSN + 机号 + FSN` 重新选定目标飞机，PDF 页脚带 `TAIL NUMBER - MSN - FSN` 可自证适用性。
+> 只导出当前手册页，不展开子链接；同构型飞机内容相同属正常。
+
 ### 提醒单
 
 - 在工卡 / 工卡组维护提醒字段（确认 / 无需提醒 / 提醒类型），列表筛选与重点高亮。

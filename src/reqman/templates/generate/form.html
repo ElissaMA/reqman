@@ -67,6 +67,10 @@
     <button type="button" class="btn-download" onclick="downloadPkgVersionReport('{{ package_id }}')">下载工卡改版清单</button>
     <button type="button" class="btn-download" onclick="downloadChecklist('/generate/tool-list')">下载工具借用清单</button>
     <button type="button" class="btn-download" onclick="downloadChecklist('/generate/chemical-list')">下载开封航化借用清单</button>
+    <div class="dropdown d-inline-block">
+        <button type="button" class="btn-download dropdown-toggle" id="manualExportBtn" data-bs-toggle="dropdown" aria-expanded="false">下载参考手册</button>
+        <ul class="dropdown-menu" id="manualCategoryMenu" aria-labelledby="manualExportBtn"></ul>
+    </div>
 </div>
 
 {% endif %}
@@ -80,6 +84,41 @@ function downloadReminder() { var fd = new FormData(); fd.append('package_id', '
 function downloadChecklist(url) { var fd = new FormData(); fd.append('package_id', '{{ package_id }}'); window.downloadFile(url, { method: 'POST', body: fd }); }
 function downloadPkgVersionReport(packageId) { window.downloadFile('/generate/package-version-report?package_id=' + encodeURIComponent(packageId)); }
 window.addEventListener('message', function(event) { if (event.data && event.data.type === 'cardSaved') location.reload(); });
+
+// ===== 下载参考手册：下拉选专业 → 唤起本地工具（对齐 AMRO 一键登录模式，不做进度回传）=====
+(function () {
+    var PACKAGE_ID = {{ (package_id or '')|tojson }};
+    var menu = document.getElementById('manualCategoryMenu');
+    if (!menu || !PACKAGE_ID) return;   // 无工作包（上传提示页）时不发起请求
+
+    fetch('/generate/manuals-summary?package_id=' + encodeURIComponent(PACKAGE_ID),
+          { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+            var counts = (res && res.data) || {};
+            var names = Object.keys(counts);
+            if (!names.length) { menu.innerHTML = '<li><span class="dropdown-item-text small text-muted">无专业</span></li>'; return; }
+            menu.innerHTML = names.map(function (name) {
+                var n = counts[name] || 0;
+                var disabled = n ? '' : ' disabled';
+                var label = name + '（' + (n ? n + ' 条' : '无') + '）';
+                return '<li><button type="button" class="dropdown-item' + disabled +
+                    '" data-category="' + escapeHtml(name) + '"' + (n ? '' : ' aria-disabled="true"') +
+                    '>' + escapeHtml(label) + '</button></li>';
+            }).join('');
+        })
+        .catch(function () { menu.innerHTML = '<li><span class="dropdown-item-text small text-danger">读取手册数量失败</span></li>'; });
+
+    menu.addEventListener('click', function (event) {
+        var btn = event.target.closest('button[data-category]');
+        if (!btn || btn.disabled) return;
+        var category = btn.getAttribute('data-category');
+        window.safeToast('参考手册导出已启动，请在本地工具窗口查看进度', 'info', 8000);
+        window.location.href = 'ReqManManuals://' + window.location.host +
+            '/?package=' + encodeURIComponent(PACKAGE_ID) +
+            '&category=' + encodeURIComponent(category);
+    });
+})();
 </script>
 {% endblock %}
 
