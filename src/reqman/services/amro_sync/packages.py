@@ -21,10 +21,6 @@ BJ = ZoneInfo("Asia/Shanghai")
 _last_package_query: dict = {}
 
 
-class AmroConditionMissing(ValueError):
-    """AMRO 详情未提供工卡状态 CONDITION：导入/刷新一律拒绝，避免误判撤销卡。"""
-
-
 def _main_squadron(zrfd: str) -> str:
     """ZRFD 责任分队串（逗号分隔，主责带“(主)”）→ 主分队名（剥掉“(主)”，无标记取首项）。"""
     parts = [p.strip() for p in str(zrfd or "").replace("，", ",").split(",") if p.strip()]
@@ -123,17 +119,18 @@ def persist_amro_package(store, package_data: dict) -> dict:
 
 
 async def fetch_amro_package_items(client, cookies, revnr, *, fetch=None,
-                                   header_row=None, require_condition=False) -> dict:
-    """只读获取工作包详情，校验状态后返回解析结果；不写本地数据库。"""
+                                   header_row=None) -> dict:
+    """只读获取工作包详情，返回解析结果；不写本地数据库。
+
+    工卡状态 CONDITION **可选**：AMRO 只在临时变更的行上带该字段，正常工作包
+    绝大多数行没有（实测 2026-11：328K 包 126 张仅 1 张有、304J 包 146 张仅 2 张有）。
+    因此缺状态属常态，绝不据此拒绝导入。
+    已实测取值：N=新增、D=撤销；撤销判定另可依据备注含「撤销」。
+    """
     fetch = fetch or amro.fetch_all_pages
     base = {"revnr": str(revnr), "rows": 50}
     rows_routine = await fetch(client, cookies, "BM_TSK_002_LIST", dict(base), timeout=60)
     rows_other = await fetch(client, cookies, "BM_TSK_002_LIST_QT", dict(base), timeout=60)
-    if require_condition and any(
-        row.get("JCNO") and not str(row.get("CONDITION") or "").strip()
-        for row in rows_routine + rows_other
-    ):
-        raise AmroConditionMissing("AMRO 详情未提供完整工卡状态 CONDITION，已保留原工作包数据")
     if not header_row:
         listing = await list_amro_packages(client, cookies)
         header_row = next((r for r in listing if str(r.get("REVNR", "")) == str(revnr)), None)
@@ -144,11 +141,11 @@ async def import_amro_package(store, client, cookies, revnr, service=None, *, fe
                               header_row: dict | None = None) -> dict:
     """拉两份 AMRO 工作包详情 → 入库 → 摘要；匹配延后到预览或重新匹配。
 
-    导入即校验并标注工卡状态 CONDITION：AMRO 详情缺状态时拒绝入库（ValueError），
-    避免生成无法识别撤销卡的工作包。
+    工卡状态 CONDITION 尽力标注：正常工作包不标注状态，缺失按「未撤销」入库；
+    撤销仍要求显式证据（备注含「撤销」或 CONDITION∈{D,CX}）。
     """
     out = await fetch_amro_package_items(client, cookies, revnr, fetch=fetch,
-                                         header_row=header_row, require_condition=True)
+                                         header_row=header_row)
     info = out["aircraft_info"]
     package_data = {
         "reg": info.get("reg", ""),

@@ -11,7 +11,6 @@ __all__ = (
     "CHECK_TEMPLATE_FILE",
     "OUTPUT_DIR",
     "QUERY_STATUS",
-    "AmroConditionMissing",
     "QueryBusyError",
     "_aircraft_fields",
     "_bucket_text",
@@ -73,7 +72,6 @@ from .aircraft import (
     sync_aircraft,
 )
 from .packages import (
-    AmroConditionMissing,
     _item_from_row,
     _last_package_query,
     _main_squadron,

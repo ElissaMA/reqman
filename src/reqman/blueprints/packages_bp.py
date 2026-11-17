@@ -16,7 +16,7 @@ from ..models.json_store import WorkPackageLimitError
 from ..services import amro_sync
 from ..services.connectors import amro
 from ..services.connectors.amro import AmroSessionExpired
-from ..services.work_package_matcher import apply_match, is_cancelled_item, needs_amro_reimport
+from ..services.work_package_matcher import apply_match, is_cancelled_item
 from ..services.worklist_parser import WorklistError, merge_aircraft_info, parse_worklist
 from ..utils.dates import fmt_date10
 from ..utils.error_handlers import NotFoundError, ValidationError, is_ajax
@@ -305,8 +305,6 @@ def amro_package_fetch():
             summary = asyncio.run(_inner())
     except amro_sync.QueryBusyError:
         return _amro_err("busy")
-    except amro_sync.AmroConditionMissing as e:
-        return api_error(str(e), "AMRO_CONDITION_MISSING", 409)
     except WorkPackageLimitError as e:
         return api_error(str(e), "PKG_LIMIT_REACHED", 409)
     except ValueError as e:
@@ -341,9 +339,6 @@ def package_amro_version_check(package_id):
     pkg_data = store.get_work_package(package_id)
     if not pkg_data:
         raise NotFoundError("工作包不存在")
-    if needs_amro_reimport(pkg_data):
-        return api_error("此工作包由旧版 AMRO 导入，缺少工卡状态 CONDITION；请重新从 AMRO 导入后检查版本",
-                         "AMRO_REIMPORT_REQUIRED", 409)
     session_store = current_app.extensions["inventory_service"].session_store
     if not amro_sync.start_package_version_check(store, session_store, package_id, pkg_data):
         return _amro_err("busy")

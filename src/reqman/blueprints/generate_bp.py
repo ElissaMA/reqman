@@ -1,5 +1,6 @@
 """生成需求单蓝图 — 预览 + 下载 Excel + 提醒单（纯同步）+ 工卡改版下载"""
 
+import io
 import logging
 import re
 from datetime import datetime
@@ -7,12 +8,15 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, flash, redirect, render_template, request, send_file
 
-from ..config import CATEGORIES, CATEGORY_ORDER, CONDITION_DEFAULTS, CONDITIONS, OUTPUT_DIR
+from ..config import AIRNAV_BASE_URL, CATEGORIES, CATEGORY_ORDER, CONDITION_DEFAULTS, CONDITIONS, OUTPUT_DIR
 from ..services.amro_sync import build_package_label
 from ..services.checklist_generator import generate_chemical_list, generate_tool_list
 from ..services.form_generator import generate_form
+from ..services.manuals_package import build_package
+from ..services.manuals_service import collect_manuals
+from ..services.manuals_service import summary as manuals_summary_of
 from ..services.reminder_generator import generate_reminder
-from ..services.work_package_matcher import is_cancelled_item, needs_amro_reimport
+from ..services.work_package_matcher import is_cancelled_item, without_cancelled
 from ..utils.error_handlers import NotFoundError, TemplateContractError, is_ajax
 from ..utils.response import api_error, api_success
 
@@ -45,13 +49,8 @@ def generate():
     pkg_data = _get_store().get_work_package(package_id)
     if not pkg_data:
         raise NotFoundError("数据已过期，请重新上传工作清单")
-    if needs_amro_reimport(pkg_data):
-        message = "此工作包由旧版 AMRO 导入，缺少工卡状态 CONDITION；请重新从 AMRO 导入该工作包后再预览或下载"
-        if is_ajax():
-            return api_error(message, "AMRO_REIMPORT_REQUIRED", 409)
-        flash(message, "error")
-        return redirect("/upload")
-
+    # 正常工作包本就不标注工卡状态（仅临时变更有标识），缺 CONDITION 不是异常：
+    # 撤销判定由备注「撤销」或 CONDITION∈{D,CX} 显式给出，故不在此拦截。
     # 匹配只在「重新匹配」时发生；预览不自动匹配，未匹配则提示
     if not pkg_data.get("is_matched"):
         if is_ajax():
@@ -90,9 +89,13 @@ def generate():
 
 
 def _dedup_matched(matched):
-    """按 set_id 去重，每组只取第一条"""
+    """按 set_id 去重，每组只取第一条。
+
+    先跳过清单撤销项：否则撤销行若排在组首，会占掉 set_id 名额，
+    导致整组工具/航材被后续过滤一并丢弃。
+    """
     seen = set()
-    for item in matched:
+    for item in without_cancelled(matched):
         set_id = item.get("set_id")
         if set_id:
             if set_id in seen:
@@ -177,7 +180,7 @@ def _handle_generate_post(pkg_data: dict, package_id: str):
     # 组装匹配数据（按set_id去重，同组只输出一套工具/航材）
     matched_tools, matched_materials, spare_auto = _flatten_matched(pkg_data.get("matched", []))
 
-    new_cards = pkg_data.get("new_cards", [])
+    new_cards = without_cancelled(pkg_data.get("new_cards"))
     parsed_data = {
         "matched_tools": matched_tools,
         "matched_materials": matched_materials,
@@ -220,7 +223,7 @@ def _handle_generate_preview(pkg_data: dict, package_id: str):
     """组装预览数据并渲染页面"""
     aircraft_info = pkg_data.get("aircraft_info", {})
     matched = pkg_data.get("matched", [])
-    new_cards = pkg_data.get("new_cards", [])
+    new_cards = without_cancelled(pkg_data.get("new_cards"))
     cancelled_cards = [item for item in pkg_data.get("cancelled", [])
                        if is_cancelled_item(item)]  # 仅清单撤销；主库已作废不在此展示
 
@@ -266,9 +269,6 @@ def reminder_download():
     pkg_data = _get_store().get_work_package(package_id)
     if not pkg_data:
         raise NotFoundError("数据已过期，请重新上传工作清单")
-    if needs_amro_reimport(pkg_data):
-        return api_error("此工作包由旧版 AMRO 导入，缺少工卡状态 CONDITION；请重新从 AMRO 导入后下载提醒单",
-                         "AMRO_REIMPORT_REQUIRED", 409)
     if not pkg_data.get("is_matched"):
         return _package_not_matched_response()
 
@@ -334,9 +334,6 @@ def _checklist_package():
     pkg_data = _get_store().get_work_package(package_id)
     if not pkg_data:
         raise NotFoundError("数据已过期，请重新上传工作清单")
-    if needs_amro_reimport(pkg_data):
-        return api_error("此工作包由旧版 AMRO 导入，缺少工卡状态 CONDITION；请重新从 AMRO 导入后下载借用清单",
-                         "AMRO_REIMPORT_REQUIRED", 409)
     if not pkg_data.get("is_matched"):
         return _package_not_matched_response()
     return pkg_data
@@ -413,3 +410,63 @@ def package_version_report():
     return send_file(path, as_attachment=True,
                      download_name=f"工卡改版清单（{label}）检查日期{finished}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ======================== 参考手册导出（本地工具消费） ========================
+
+@generate_bp.route("/generate/manuals-package")
+def manuals_package():
+    """下载「参考手册导出」本地工具配置包（一次性注册 ReqManManuals:// 协议）。"""
+    server_url = request.host_url.rstrip("/")
+    data = build_package(server_url)
+    return send_file(io.BytesIO(data), as_attachment=True,
+                     download_name="airnav_manuals_setup.zip",
+                     mimetype="application/zip")
+
+
+@generate_bp.route("/generate/manuals-summary")
+def manuals_summary():
+    """按专业返回参考手册数量，供预览页「下载参考手册」下拉。"""
+    package_id = request.args.get("package_id", "")
+    if not package_id:
+        return api_error("缺少工作包参数", "MISSING_PACKAGE_ID", 400)
+    pkg_data = _get_store().get_work_package(package_id)
+    if not pkg_data:
+        return api_error("数据已过期，请重新上传工作清单", "PACKAGE_NOT_FOUND", 404)
+    return api_success(data=manuals_summary_of(_get_store(), pkg_data))
+
+
+@generate_bp.route("/generate/manuals-worklist")
+def manuals_worklist():
+    """本地导出工具拉取的清单：目标飞机 + 按工卡/工卡组分组的 URL。"""
+    package_id = request.args.get("package_id", "")
+    category = request.args.get("category", "").strip()
+    if not package_id:
+        return api_error("缺少工作包参数", "MISSING_PACKAGE_ID", 400)
+    if category not in CATEGORIES:
+        return api_error("专业参数非法", "INVALID_CATEGORY", 400)
+    store = _get_store()
+    pkg_data = store.get_work_package(package_id)
+    if not pkg_data:
+        return api_error("数据已过期，请重新上传工作清单", "PACKAGE_NOT_FOUND", 404)
+
+    aircraft_info = pkg_data.get("aircraft_info") or {}
+    reg = str(aircraft_info.get("reg") or pkg_data.get("reg") or "").strip()
+    ac = store.find_aircraft_by_reg(reg)
+    if not ac:
+        stripped = reg.removeprefix("B-")
+        ac = store.find_aircraft_by_reg(stripped) or store.find_aircraft_by_reg("B-" + stripped)
+    groups = collect_manuals(store, pkg_data, category)
+    if not groups:
+        return api_error("该专业下没有配置参考手册地址", "NO_MANUALS", 404)
+    return api_success(data={
+        "package": pkg_data.get("description") or package_id,
+        "category": category,
+        "reg": reg,
+        "msn": (ac or {}).get("msn", ""),
+        "fsn": (ac or {}).get("fsn", ""),
+        # AirNavX 站点根地址由服务器配置下发：本地工具不再自己硬编码，
+        # 避免服务器改域名而本地仍连旧地址（会话 Cookie 不共享会全线失败）。
+        "airnav_base": AIRNAV_BASE_URL,
+        "groups": groups,
+    })

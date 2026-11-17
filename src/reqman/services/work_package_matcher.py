@@ -12,7 +12,10 @@ logger = logging.getLogger(__name__)
 def is_cancelled_item(item: dict) -> bool:
     """统一判断工作清单项是否撤销（AMRO/Excel 两入口共用）。
 
-    Excel 依备注识别；AMRO 详情使用 CONDITION 状态域（D/CX=撤销）。
+    Excel 依备注识别。AMRO 详情用 CONDITION 状态域，**仅临时变更的行才带该字段**：
+    正常工作包绝大多数行没有 CONDITION（实测 2026-11：328K 包 126 张卡仅 1 张有、
+    304J 包 146 张卡仅 2 张有），缺字段是常态而非异常。
+    已实测取值：``N``=新增（正常）、``D``=撤销。``CX`` 为防御性兼容（尚未在真实数据中观测到）。
     不读取 item 的 cancelled 布尔值，避免把主库作废语义混入清单撤销判定。
     """
     remark = unicodedata.normalize("NFKC", str(item.get("remark") or ""))
@@ -23,11 +26,13 @@ def is_cancelled_item(item: dict) -> bool:
     return condition in {"D", "CX"}
 
 
-def needs_amro_reimport(package: dict) -> bool:
-    """旧 AMRO 导入未保存 CONDITION；只重匹配本地清单无法恢复撤销状态。"""
-    items = package.get("all_items") or []
-    return (package.get("source") == "AMRO" and bool(items)
-            and any("condition" not in item and "CONDITION" not in item for item in items))
+def without_cancelled(items) -> list:
+    """剔除清单撤销项：撤销工卡不进入需求单/提醒单/工具清单/参考手册等任何输出。
+
+    全系统唯一的撤销过滤入口——各处不要各自写 `if not is_cancelled_item(...)`，
+    否则撤销规则变化时容易只改一处。
+    """
+    return [item for item in (items or []) if not is_cancelled_item(item)]
 
 
 def match_work_package_items(all_items, store, service):
