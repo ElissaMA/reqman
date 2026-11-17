@@ -164,8 +164,8 @@ class TestAmroPackageApi:
         resp2 = client.post("/packages/amro-fetch", data=form, headers=ajax_headers)
         assert resp2.get_json()["data"]["package_id"] == summary["package_id"]
 
-    def test_fetch_rejects_missing_condition(self, client, app, ajax_headers, monkeypatch):
-        """导入即校验工卡状态：AMRO 详情缺 CONDITION 时拒绝入库。"""
+    def test_fetch_allows_missing_condition(self, client, app, ajax_headers, monkeypatch):
+        """工卡未标注 CONDITION 也能正常导入（缺状态按未撤销处理）。"""
         import reqman.services.connectors.amro as amro_mod
         from reqman.services import amro_sync
         monkeypatch.setattr(amro_sync, "require_amro_session", lambda: True)
@@ -180,13 +180,47 @@ class TestAmroPackageApi:
             return []
 
         monkeypatch.setattr(amro_mod, "fetch_all_pages", fake_fetch)
-        before = len(app.extensions["store"].get_work_packages())
         resp = client.post("/packages/amro-fetch",
                            data={"revnr": "66C", "header": json.dumps(base_row)},
                            headers=ajax_headers)
-        assert resp.status_code == 409
-        assert resp.get_json()["error_code"] == "AMRO_CONDITION_MISSING"
-        assert len(app.extensions["store"].get_work_packages()) == before
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        package_id = resp.get_json()["data"]["package_id"]
+        pkg = app.extensions["store"].get_work_package(package_id)
+        assert len(pkg["all_items"]) == 1
+        assert pkg["all_items"][0]["cancelled"] is False
+        # 匹配时机统一：导入只存原始行，不得产生匹配结果
+        assert pkg["is_matched"] is False
+        assert "matched" not in pkg and "new_cards" not in pkg and "cancelled" not in pkg
+
+    def test_fetch_mixed_condition_only_marks_revoked(self, client, app, ajax_headers, monkeypatch):
+        """混合包：仅 CONDITION=D/CX 的行算撤销，无状态行保持正常。"""
+        import reqman.services.connectors.amro as amro_mod
+        from reqman.services import amro_sync
+        monkeypatch.setattr(amro_sync, "require_amro_session", lambda: True)
+
+        base_row = {"REVNR": "66D", "ACNO": "B-1663", "ACTYPE": "A321-231",
+                    "REVTITLE": "混合状态工作包", "PLANSTD": "2026-09-02"}
+
+        async def fake_fetch(client_, cookies, plugin, base_form, **kw):
+            if plugin == "BM_TSK_002_LIST":
+                return [
+                    dict(base_row, JCNO="MX-NORMAL", TASK="RST", ZY="机身",
+                         JCTITLE="无状态卡", PPCBZSM=""),
+                    dict(base_row, JCNO="MX-REVOKED", TASK="RST", ZY="机身",
+                         JCTITLE="撤销卡", PPCBZSM="", CONDITION="D"),
+                ]
+            return []
+
+        monkeypatch.setattr(amro_mod, "fetch_all_pages", fake_fetch)
+        resp = client.post("/packages/amro-fetch",
+                           data={"revnr": "66D", "header": json.dumps(base_row)},
+                           headers=ajax_headers)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        pkg = app.extensions["store"].get_work_package(resp.get_json()["data"]["package_id"])
+        by_code = {it["task_code"]: it for it in pkg["all_items"]}
+        assert by_code["MX-NORMAL"]["cancelled"] is False
+        assert by_code["MX-REVOKED"]["cancelled"] is True
+        assert by_code["MX-REVOKED"]["condition"] == "D"
 
     def test_fetch_requires_session(self, client, ajax_headers, monkeypatch):
         from reqman.services import amro_sync

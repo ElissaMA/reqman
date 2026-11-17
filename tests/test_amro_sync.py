@@ -146,22 +146,48 @@ class TestPackageItems:
         assert out["all_items"][0]["condition"] == "CX"
         assert out["all_items"][0]["cancelled"] is True
 
-    def test_refresh_missing_condition_rejected_without_writing(self, json_store, routine_row):
-        """旧包刷新取到没有 CONDITION 的行时拒绝覆盖，主库保持不变。"""
+    def test_missing_condition_imports_as_not_cancelled(self, json_store, routine_row):
+        """正常工作包不标注工卡状态：无 CONDITION 也能正常解析，且不算撤销。"""
+        routine_row.pop("CONDITION", None)
+
         async def fetch(client, cookies, plugin, base_form, **kw):
             if plugin == "BM_TSK_002_LIST":
                 return [routine_row]
             return []
 
-        with pytest.raises(ValueError, match="未提供完整工卡状态"):
-            _run(amro_sync.fetch_amro_package_items(
-                None, {}, "66A", fetch=fetch, header_row=routine_row,
-                require_condition=True))
-        assert json_store.get_work_packages() == []
+        out = _run(amro_sync.fetch_amro_package_items(
+            None, {}, "66A", fetch=fetch, header_row=routine_row))
+        assert len(out["all_items"]) == 1
+        assert out["all_items"][0]["condition"] == ""
+        assert out["all_items"][0]["cancelled"] is False
+
+    def test_entire_package_without_condition_still_imports(self, json_store, routine_row):
+        """整包都不带 CONDITION 是常态，必须能正常入库（不再要求重导）。"""
+        routine_row.pop("CONDITION", None)
+        other = dict(routine_row, JCNO="EOJC-A320-31-2026-009-A")
+
+        async def fetch(client, cookies, plugin, base_form, **kw):
+            if plugin == "BM_TSK_002_LIST":
+                return [routine_row]
+            return [other]
+
+        out = _run(amro_sync.import_amro_package(
+            json_store, None, {}, "66B", fetch=fetch, header_row=routine_row))
+        pkg = json_store.get_work_package(out["package_id"])
+        assert len(pkg["all_items"]) == 2
+        assert all(it["cancelled"] is False for it in pkg["all_items"])
 
     def test_empty_rows(self):
         out = amro_sync.package_items([], [])
         assert out["all_items"] == [] and out["aircraft_info"]["package"] == ""
+
+
+def test_condition_missing_error_type_is_gone():
+    """死代码清理：缺状态不再是错误类型，模块与实现均不再导出 AmroConditionMissing。"""
+    from reqman.services.amro_sync import packages
+
+    assert not hasattr(amro_sync, "AmroConditionMissing")
+    assert not hasattr(packages, "AmroConditionMissing")
 
 
 class TestGlobalQueryMutex:
@@ -260,3 +286,27 @@ class TestLastQueryResult:
             "aircraft", "查询飞机数据", "新增 1 架", output_dir=tmp_path)
         meta = amro_sync.get_last_query_result("aircraft", output_dir=tmp_path)
         assert meta.get("file", "") == ""
+
+
+# ---------- 线程启动失败回滚全局查询锁（原 test_batch3_high H6） ----------
+class TestQueryRunnerThreadFailure:
+    def test_lock_released_when_thread_start_fails(self, monkeypatch):
+        from reqman.services.amro_sync import query_runner as qr
+
+        class BoomThread:
+            def __init__(self, *a, **kw):
+                pass
+
+            def start(self):
+                raise RuntimeError("thread resources exhausted")
+
+        monkeypatch.setattr(qr.threading, "Thread", BoomThread)
+        qr.QUERY_STATUS.pop("h6", None)
+
+        started = qr.run_query("h6", "测试任务", dict)
+        assert started is False
+        assert qr.QUERY_STATUS["h6"]["status"] == "error"
+        # 关键：全局锁必须已释放，后续查询仍可启动
+        token = qr.try_begin_query("后续任务")
+        assert token is not None
+        qr.end_query(token)

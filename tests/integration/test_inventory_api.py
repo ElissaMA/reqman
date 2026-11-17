@@ -257,6 +257,68 @@ class TestSetupPackage:
         assert "trust_env=False" in src
 
 
+class TestHostAllowlist:
+    """配置包地址注入：Host 白名单校验（原 test_batch3_web，H2）。
+
+    H1（上传令牌鉴权）已按部署实际撤回：本系统在公司内网/反代后使用，
+    令牌需同时改造 ProxyFix 与多人令牌分发，收益不抵复杂度；
+    防外带改由「配置包注入地址白名单」承担（见 H3 与 _resolve_server_url）。
+    """
+
+    def test_rejects_unlisted_host_when_allowlist_configured(self, client, monkeypatch):
+        import reqman.blueprints.inventory_bp as bp
+
+        monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "")
+        monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", ["reqman.example.com"])
+        # 非 AJAX 走 flash+redirect（302），AJAX 直接 400；两者都不产出配置包
+        resp = client.get("/inventory/setup-package",
+                          headers={"Host": "evil.example.com"})
+        assert resp.status_code in (302, 400)
+        assert "zip" not in (resp.headers.get("Content-Type") or "").lower()
+
+        ajax = client.get("/inventory/setup-package",
+                          headers={"Host": "evil.example.com",
+                                   "X-Requested-With": "XMLHttpRequest"})
+        assert ajax.status_code == 400
+
+    def test_unconfigured_allowlist_trusts_current_host(self, client, monkeypatch):
+        """未配白名单时不阻断多人使用：按当前 Host 注入（内网/反代场景）。"""
+        import reqman.blueprints.inventory_bp as bp
+
+        monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "")
+        monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", [])
+        resp = client.get("/inventory/setup-package", headers={"Host": "8.137.15.167"})
+        assert resp.status_code == 200
+
+    def test_allows_listed_host(self, client, monkeypatch):
+        import reqman.blueprints.inventory_bp as bp
+
+        monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "")
+        monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", ["reqman.example.com"])
+        resp = client.get("/inventory/setup-package", headers={"Host": "reqman.example.com"})
+        assert resp.status_code == 200
+
+    def test_public_url_always_used(self, client, monkeypatch):
+        import reqman.blueprints.inventory_bp as bp
+
+        monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "http://8.137.15.167")
+        resp = client.get("/inventory/setup-package", headers={"Host": "anything.invalid"})
+        assert resp.status_code == 200
+
+    def test_package_carries_allowed_hosts(self, client, monkeypatch):
+        """配置包内同时注入公网地址与允许主机，且撤回的令牌不再出现。"""
+        import reqman.blueprints.inventory_bp as bp
+
+        monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "http://8.137.15.167")
+        monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", ["extra.example.com"])
+        resp = client.get("/inventory/setup-package")
+        src = zipfile.ZipFile(io.BytesIO(resp.data)).read("amro_login.py").decode("utf-8")
+
+        assert "8.137.15.167" in src
+        assert "extra.example.com" in src
+        assert "UPLOAD_TOKEN" not in src
+
+
 class TestCheckConfig:
     def test_rejects_wrong_content(self, client):
         resp = client.post(
@@ -619,3 +681,68 @@ class TestInventoryLastQueryDisplay:
         dl = client.get(m.group(1))  # 编码链接可直接下载命中真实文件
         assert dl.status_code == 200
         assert dl.data == b"xlsx-bytes"
+
+
+class TestManualsEndpoints:
+    """参考手册聚合接口（预览页下拉与本地工具消费）。"""
+
+    @staticmethod
+    def _matched_package(store, extra_manuals=()):
+        store.add("MAN-1", "手册卡1", "发动机")
+        store.add("MAN-2", "手册卡2", "机体")
+        manuals = [{"url": f"http://tp3.sichuanair.com:8000/airnavx/document/{i}/toc?itemId={i}",
+                    "label": f"m{i}"} for i in range(2)]
+        pkg = store.save_work_package({
+            "reg": "B-8162", "description": "手册接口测试包", "date": "2026-11-17",
+            "aircraft_info": {"reg": "B-8162", "description": "手册接口测试包"},
+            "is_matched": True, "generated_at": "2026-11-17 10:00",
+            "matched": [
+                {"task_code": "MAN-1", "category": "发动机", "manuals": manuals},
+                {"task_code": "MAN-2", "category": "机体", "manuals": list(extra_manuals)},
+            ],
+            "new_cards": [], "cancelled": [],
+        })
+        return pkg["package_id"], manuals
+
+    def test_summary_counts_per_category(self, client, store):
+        pid, manuals = self._matched_package(store)
+        resp = client.get("/generate/manuals-summary", query_string={"package_id": pid})
+        assert resp.status_code == 200
+        data = resp.get_json()["data"]
+        assert data["发动机"] == len(manuals)
+        assert data["机体"] == 0
+
+    def test_worklist_delivers_airnav_base(self, client, store):
+        """AirNavX 站点地址由服务器下发，本地工具不硬编码（会话/域名变更只改一处）。"""
+        from reqman import config
+
+        pid, _ = self._matched_package(store)
+        resp = client.get("/generate/manuals-worklist",
+                          query_string={"package_id": pid, "category": "发动机"})
+        assert resp.status_code == 200
+        data = resp.get_json()["data"]
+        assert data["airnav_base"] == config.AIRNAV_BASE_URL
+        assert data["category"] == "发动机"
+        assert data["groups"] and data["groups"][0]["urls"]
+
+    def test_worklist_rejects_unknown_category(self, client, store):
+        pid, _ = self._matched_package(store)
+        resp = client.get("/generate/manuals-worklist",
+                          query_string={"package_id": pid, "category": "不存在"})
+        assert resp.status_code == 400
+
+    def test_worklist_404_when_no_manuals(self, client, store):
+        pid, _ = self._matched_package(store)
+        resp = client.get("/generate/manuals-worklist",
+                          query_string={"package_id": pid, "category": "电子"})
+        assert resp.status_code == 404
+
+    def test_cancelled_card_excluded_from_manuals(self, client, store):
+        """撤销工卡的参考手册不得进入导出清单。"""
+        pid, _ = self._matched_package(store)
+        pkg = store.get_work_package(pid)
+        pkg["matched"][0]["condition"] = "D"        # 发动机卡标记撤销
+        store.save_work_package(pkg)
+        resp = client.get("/generate/manuals-worklist",
+                          query_string={"package_id": pid, "category": "发动机"})
+        assert resp.status_code == 404, "撤销卡的手册应被排除，导致无清单"

@@ -1,7 +1,7 @@
 """工作包功能测试"""
 import pytest
 
-from reqman.models.json_store import JsonStore
+from reqman.models.json_store import JsonStore, WorkPackageLimitError
 
 
 class TestWorkPackages:
@@ -89,3 +89,35 @@ class TestWorkPackages:
         """未提供package_id时自动生成UUID"""
         data = json_store.save_work_package({"reg": "B-1234", "description": "测试", "date": "2026.07.22"})
         assert len(data["package_id"]) > 0
+
+
+# ---------- 超限不静默丢数据（原 test_batch2_critical C3） ----------
+def _limit_pkg(reg, desc, date, codes=()):
+    return {"reg": reg, "description": desc, "date": date,
+            "all_items": [{"task_code": c} for c in codes]}
+
+
+class TestWorkPackageLimitExplicit:
+    def test_over_limit_old_package_raises(self, json_store: JsonStore):
+        """补传日期早于全部保留包的包 → 抛错，而不是返回 package_id 却已丢弃。"""
+        for i in range(10):
+            json_store.save_work_package(_limit_pkg(f"B-{i}", "X", f"2026-12-{10 + i:02d}"))
+        assert len(json_store.get_work_packages()) == 10
+
+        with pytest.raises(WorkPackageLimitError):
+            json_store.save_work_package(_limit_pkg("B-OLD", "OLD", "2026-01-01"))
+
+        # 库内容未被破坏，仍是原 10 个
+        assert len(json_store.get_work_packages()) == 10
+        assert not any(w["reg"] == "B-OLD" for w in json_store.get_work_packages())
+
+    def test_over_limit_newest_still_saved(self, json_store: JsonStore):
+        """日期最新的包可正常保存，并淘汰最旧的一个。"""
+        for i in range(10):
+            json_store.save_work_package(_limit_pkg(f"B-{i}", "X", f"2026-01-{10 + i:02d}"))
+        saved = json_store.save_work_package(_limit_pkg("B-NEW", "NEW", "2027-01-01"))
+
+        assert json_store.get_work_package(saved["package_id"]) is not None
+        assert len(json_store.get_work_packages()) == 10
+        # 最旧的 B-0（2026-01-10）应被淘汰
+        assert not any(w["reg"] == "B-0" for w in json_store.get_work_packages())

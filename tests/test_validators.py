@@ -91,31 +91,20 @@ class TestCleanText:
 class TestValidateRequired:
     """validate_required：零宽/全角/纯空白必填拒绝"""
 
-    def test_blank_string_rejected(self):
+    @pytest.mark.parametrize("raw", [
+        "",                        # 空串
+        "   \t\n",                 # 纯空白
+        f"{ZWSP}\u3000{ZWNJ}",     # 混合不可见字符
+        None,                      # None
+        ZWSP, ZWNJ, ZWJ, BOM, FULLWIDTH_SPACE, LRM, RLM,   # 各类不可见字符
+    ])
+    def test_blank_like_rejected(self, raw):
         with pytest.raises(ValidationError, match="名称不能为空"):
-            validate_required({"name": ""}, "name", label="名称")
-
-    def test_whitespace_only_rejected(self):
-        with pytest.raises(ValidationError, match="名称不能为空"):
-            validate_required({"name": "   \t\n"}, "name", label="名称")
-
-    @pytest.mark.parametrize("invisible", [ZWSP, ZWNJ, ZWJ, BOM, FULLWIDTH_SPACE, LRM, RLM])
-    def test_invisible_chars_rejected(self, invisible):
-        """零宽/全角空格等不可见字符不能通过必填校验"""
-        with pytest.raises(ValidationError, match="名称不能为空"):
-            validate_required({"name": invisible}, "name", label="名称")
-
-    def test_mixed_invisible_rejected(self):
-        with pytest.raises(ValidationError, match="名称不能为空"):
-            validate_required({"name": f"{ZWSP}\u3000{ZWNJ}"}, "name", label="名称")
+            validate_required({"name": raw}, "name", label="名称")
 
     def test_missing_key_rejected(self):
         with pytest.raises(ValidationError, match="名称不能为空"):
             validate_required({}, "name", label="名称")
-
-    def test_none_rejected(self):
-        with pytest.raises(ValidationError, match="名称不能为空"):
-            validate_required({"name": None}, "name", label="名称")
 
     def test_normal_value_returns_trimmed(self):
         assert validate_required({"name": "  abc  "}, "name", label="名称") == "abc"

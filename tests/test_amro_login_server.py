@@ -104,11 +104,49 @@ def test_probe_retry_on_unknown_code(amro_login):
     assert _probe(amro_login, _Client(_Resp({"code": 500}))) == "retry"
 
 
+# ---------- 探活 clear() 的 CAS 语义（原 test_batch3_high H4） ----------
+class TestProbeClearCas:
+    def test_does_not_clear_newer_credentials(self, tmp_path, monkeypatch):
+        """探活用旧快照得 expired，期间已写入新凭证 → 不得清除新凭证。"""
+        from reqman.services.connectors.session import LoginSessionStore
+        from reqman.services.inventory_service import InventoryService
+
+        svc = InventoryService(LoginSessionStore(str(tmp_path / "s.json")))
+        svc.save_login([{"name": "JSESSIONID", "value": "old"}], account="u1")
+
+        async def fake_probe(data):
+            # 探活期间模拟用户重新登录
+            svc.save_login([{"name": "JSESSIONID", "value": "new"}], account="u2")
+            return "expired"
+
+        monkeypatch.setattr(svc, "_probe_cached_session", fake_probe)
+        assert svc.check_login_state() == "expired"
+        # 新凭证必须仍在
+        latest = svc.session_store.load()
+        assert latest is not None
+        assert latest["cookies"]["JSESSIONID"] == "new"
+
+    def test_clears_when_credentials_unchanged(self, tmp_path, monkeypatch):
+        from reqman.services.connectors.session import LoginSessionStore
+        from reqman.services.inventory_service import InventoryService
+
+        svc = InventoryService(LoginSessionStore(str(tmp_path / "s.json")))
+        svc.save_login([{"name": "JSESSIONID", "value": "old"}], account="u1")
+
+        async def fake_probe(data):
+            return "expired"
+
+        monkeypatch.setattr(svc, "_probe_cached_session", fake_probe)
+        assert svc.check_login_state() == "expired"
+        assert svc.session_store.load() is None
+
+
 def test_login_script_carries_amro_user_agent(amro_login):
-    """httpx 默认 python-httpx/x 被 AMRO 网关 403，脚本必须显式带 UA。"""
+    """httpx 默认 python-httpx/x 被 AMRO 网关 403，脚本必须显式带 UA。
+
+    只断言常量：脚本是否真的把它挂到请求头上，由 test_probe_* 的实际调用覆盖。
+    """
     assert amro_login.AMRO_USER_AGENT == "ReqMan/3.7.1 (AMRO read-only)"
-    source = _SCRIPT.read_text(encoding="utf-8")
-    assert 'headers={"User-Agent": AMRO_USER_AGENT}' in source
 
 
 def test_login_version_bumped(amro_login):

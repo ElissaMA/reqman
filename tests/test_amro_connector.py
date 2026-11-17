@@ -324,3 +324,26 @@ class TestInventoryReadonlyRouting:
         result = _run(amro.query_kunming_stock(client, {}, "PN-1"))
         assert result is None  # 被拦截，无任何库存数据
         assert client.data == {}  # 白名单外零外呼
+
+
+# ---------- AMRO data:null 守卫（原 test_batch3_high H5） ----------
+class TestAmroDataNull:
+    def test_query_single_pn_handles_null_data(self, monkeypatch):
+        async def fake_query_plugin(client, cookies, plugin, form, *, timeout=30):
+            return {"code": 200, "data": None}
+
+        monkeypatch.setattr(amro, "query_plugin", fake_query_plugin)
+
+        class C:
+            pass
+
+        rows = asyncio.run(amro.query_single_pn(C(), {}, "PN-1", "01"))
+        assert rows == []
+
+    def test_query_single_pn_filters_non_dict_rows(self, monkeypatch):
+        async def fake_query_plugin(client, cookies, plugin, form, *, timeout=30):
+            return {"code": 200, "data": [{"swerk": "KM01"}, "junk", None]}
+
+        monkeypatch.setattr(amro, "query_plugin", fake_query_plugin)
+        rows = asyncio.run(amro.query_single_pn(object(), {}, "PN-1", "01"))
+        assert rows == [{"swerk": "KM01"}]

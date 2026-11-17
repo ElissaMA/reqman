@@ -52,12 +52,3 @@ def test_protocol_argument_trailing_slash(tmp_path):
 def test_no_argument_falls_back_to_builtin(tmp_path):
     """双击运行无参数 → 用配置包内置地址。"""
     assert _run_parse(tmp_path) == "TARGET=BUILTIN"
-
-
-def test_bat_uses_delayed_expansion():
-    """start_login.bat 必须启用延迟展开，且块内不残留 %ARG% 写法。"""
-    source = BAT.read_text(encoding="utf-8")
-    assert "setlocal enabledelayedexpansion" in source
-    assert "!ARG:ReqManLogin://=!" in source
-    assert "%ARG:ReqManLogin://=%" not in source
-    assert '--server "!SERVER_ARG!"' in source

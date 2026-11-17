@@ -1,5 +1,7 @@
 """日期工具与版本变动清单日期格式化测试"""
 
+import pytest
+
 from reqman.blueprints.packages_bp import _version_log_rows
 from reqman.utils.dates import fmt_date10
 
@@ -13,20 +15,15 @@ class _FakeStore:
 
 
 class TestFmtDate10:
-    def test_full_datetime_truncated(self):
-        assert fmt_date10("2026-08-01 09:00:00") == "2026-08-01"
-
-    def test_already_date(self):
-        assert fmt_date10("2026-08-01") == "2026-08-01"
-
-    def test_empty(self):
-        assert fmt_date10("") == ""
-
-    def test_none(self):
-        assert fmt_date10(None) == ""
-
-    def test_short_value_preserved(self):
-        assert fmt_date10("2026") == "2026"
+    @pytest.mark.parametrize(("raw", "expected"), [
+        ("2026-08-01 09:00:00", "2026-08-01"),   # 完整时间截断
+        ("2026-08-01", "2026-08-01"),            # 已是日期
+        ("", ""),                                # 空串
+        (None, ""),                              # None
+        ("2026", "2026"),                        # 短值原样
+    ])
+    def test_fmt_date10(self, raw, expected):
+        assert fmt_date10(raw) == expected
 
 
 class TestVersionLogRowsDate:

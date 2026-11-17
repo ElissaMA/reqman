@@ -106,3 +106,34 @@ class TestWriteInventoryCopy:
         )
         assert filename == "原始需求单_库存已填_KEEP.xlsx"
         assert buf.getvalue()
+
+
+# ---------- 容量护栏与数据区边界（原 test_batch3_high H7/H8） ----------
+class TestVersionReportCapacity:
+    def test_openpyxl_cell_read_inflates_max_row(self):
+        """锁定前提：读取 cell 会抬高 max_row，故容量护栏必须提前快照。"""
+        ws = openpyxl.Workbook().active
+        before = ws.max_row
+        ws.cell(row=before + 50, column=3)
+        assert ws.max_row > before
+
+
+class TestFindDataStartBoundary:
+    def test_does_not_cross_into_next_section(self, tmp_path):
+        """工具区无数据行时，不得把下一个区（备用航材）的内容当成数据起点。"""
+        from reqman.services.xlsx_workbook import _find_data_start
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws["A1"] = "定检专业\n（工具）"
+        ws["C2"] = "件号"
+        ws["A3"] = "三、备用航材需求(定检中队、MCC负责)"
+        ws["C4"] = "SPARE-PN"
+        path = tmp_path / "d.xlsx"
+        wb.save(path)
+
+        loaded = openpyxl.load_workbook(path)
+        try:
+            assert _find_data_start(loaded.active, "定检专业\n（工具）") is None
+        finally:
+            loaded.close()

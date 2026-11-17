@@ -331,18 +331,32 @@ class TestAircraftAPI:
         assert resp.content_type.startswith("text/html")
 
     def test_new_aircraft(self, prefilled_client):
-        """新增飞机"""
+        """新增飞机后列表页必须能看到（不只验证 302）。"""
+        import uuid
+
+        reg = f"B-9{uuid.uuid4().hex[:3].upper()}"
         resp = prefilled_client.post("/card/aircraft/new", data={
-            "reg": "B-9999",
-            "model": "A330",
-            "engine": "TRENT700",
+            "reg": reg, "model": "A330", "engine": "TRENT700",
+            "fsn": "901", "msn": "09001", "apu": "GTCP331",
         })
         assert resp.status_code == 302
+        html = prefilled_client.get("/card/aircraft").get_data(as_text=True)
+        assert reg in html, "新增飞机未出现在列表页"
+        assert "A330" in html
 
     def test_delete_aircraft(self, prefilled_client):
-        """删除飞机"""
-        resp = prefilled_client.post("/card/aircraft/1/delete")
+        """删除飞机后列表页不再出现该机号。"""
+        import uuid
+
+        reg = f"B-8{uuid.uuid4().hex[:3].upper()}"
+        prefilled_client.post("/card/aircraft/new",
+                               data={"reg": reg, "model": "B737", "engine": "CFM56"})
+        svc = prefilled_client.application.extensions["card_service"]
+        ac = next(a for a in svc.list_aircraft() if a["reg"] == reg)
+        resp = prefilled_client.post(f"/card/aircraft/{ac['id']}/delete")
         assert resp.status_code == 302
+        html = prefilled_client.get("/card/aircraft").get_data(as_text=True)
+        assert reg not in html, "删除后机号仍在列表页"
 
 
 class TestReminderResetApi:
@@ -485,6 +499,9 @@ class TestWriteDateApi:
         from reqman.blueprints.logs_bp import FIELD_LABELS
         assert FIELD_LABELS["write_date"] == "编写日期"
 
+
+import json as jsonlib
+import re
 
 import reqman.services.amro_sync as amro_sync_mod
 
@@ -687,3 +704,86 @@ class TestCancelledCardsPage:
             existing = store.find_by_code("EOJC-E-1")
             if existing:
                 store.delete(existing["id"])
+
+
+class TestManualsFormRoundtrip:
+    """参考手册「保存 → 重新打开」必须回显（原缺陷：编辑页 GET 漏传 manuals 导致空白）。"""
+
+    URL_A = "http://tp3.sichuanair.com:8000/airnavx/document/A/toc?itemId=EOJC-A320-21-2023-007-A"
+    URL_B = "http://tp3.sichuanair.com:8000/airnavx/document/B/toc?itemId=EOJC-A320-21-2023-008-A"
+
+    @staticmethod
+    def _card_id(svc, code):
+        return next(c["id"] for c in svc.list_cards() if c["task_code"] == code)
+
+    def _create(self, client, svc, code, urls, labels, headers):
+        resp = client.post("/card/new", data={
+            "task_code": code, "task_name": "手册回归卡", "category": "发动机",
+            "manual_url[]": urls, "manual_label[]": labels,
+            "confirm_no_tools": "1", "confirm_no_mats": "1", "confirm_no_reminder": "1",
+        }, headers=headers)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        return self._card_id(svc, code)
+
+    def test_edit_page_shows_saved_manuals(self, client, svc, ajax_headers):
+        """编辑页 GET 必须回显已保存地址与备注（此前模板收到 undefined → 全空白）。"""
+        cid = self._create(client, svc, "RT-007-A", [self.URL_A, self.URL_B], ["手册1", "手册2"], ajax_headers)
+        html = client.get(f"/card/{cid}/edit").get_data(as_text=True)
+        assert 'id="manualTable"' in html
+        assert self.URL_A in html and self.URL_B in html
+        assert "手册1" in html and "手册2" in html
+
+    def test_saved_manuals_reload_after_edit(self, client, svc, ajax_headers):
+        """编辑保存新地址后，再次打开应显示新值、不残留旧值。"""
+        cid = self._create(client, svc, "RT-008-A", [self.URL_A], ["原"], ajax_headers)
+        new_url = "http://tp3.sichuanair.com:8000/airnavx/document/C/toc?itemId=EOJC-A320-21-2023-009-A"
+        resp = client.post(f"/card/{cid}/edit", data={
+            "task_code": "RT-008-A", "task_name": "手册回归卡", "category": "发动机",
+            "manual_url[]": [new_url], "manual_label[]": ["改后"],
+            "confirm_no_tools": "1", "confirm_no_mats": "1", "confirm_no_reminder": "1",
+        }, headers=ajax_headers)
+        assert resp.status_code == 200
+        html = client.get(f"/card/{cid}/edit").get_data(as_text=True)
+        assert new_url in html and self.URL_A not in html
+
+    def test_card_detail_returns_manuals(self, client, svc, ajax_headers):
+        """列表页详情弹窗数据源：详情接口必须带 manuals 字段。"""
+        cid = self._create(client, svc, "RT-009-A", [self.URL_A], ["主"], ajax_headers)
+        data = client.get(f"/card/{cid}", headers=ajax_headers).get_json()["data"]
+        assert len(data.get("manuals") or []) == 1
+        assert data["manuals"][0]["url"] == self.URL_A
+
+    def test_set_form_shows_saved_manuals(self, client, svc, ajax_headers):
+        """工卡组编辑页同样要回显（同一缺陷的另一入口）。"""
+        for code in ("RT-SET-1", "RT-SET-2"):
+            svc.add_card(code, "组内卡", "发动机")
+        set_data = svc.add_card_set("手册组", "d", "发动机",
+                                    card_codes=["RT-SET-1", "RT-SET-2"])
+        sid = set_data["id"]
+        client.post(f"/card/sets/{sid}/edit", data={
+            "name": "手册组", "description": "d", "category": "发动机",
+            "card_codes[]": ["RT-SET-1", "RT-SET-2"],
+            "manual_url[]": [self.URL_A], "manual_label[]": ["组手册"],
+            "confirm_no_tools": "1", "confirm_no_mats": "1", "confirm_no_reminder": "1",
+        }, headers=ajax_headers)
+        html = client.get(f"/card/sets/{sid}/edit").get_data(as_text=True)
+        assert 'id="manualTable"' in html
+        assert self.URL_A in html
+
+
+class TestSetListEmbeddedData:
+    """工卡组列表页内嵌数据完整性（详情弹窗数据源）。"""
+
+    def test_set_list_page_embeds_manuals(self, client, svc):
+        """端到端：工卡组列表页内嵌 JSON 必须含 manuals，否则详情弹窗显示「无」。"""
+        for code in ("CP-1", "CP-2"):
+            svc.add_card(code, "卡", "发动机")
+        svc.add_card_set("完整性组", "d", "发动机", card_codes=["CP-1", "CP-2"],
+                         manuals=[{"url": "http://tp3.sichuanair.com:8000/airnavx/x",
+                                   "label": "组手册"}])
+        html = client.get("/card/sets").get_data(as_text=True)
+        match = re.search(r"var sets = (\[.*?\]);\n", html, re.DOTALL)
+        assert match, "列表页未内嵌 sets 数据"
+        embedded = jsonlib.loads(match.group(1))
+        target = next(s for s in embedded if s["name"] == "完整性组")
+        assert target.get("manuals"), f"内嵌 manuals 为空：{target.keys()}"

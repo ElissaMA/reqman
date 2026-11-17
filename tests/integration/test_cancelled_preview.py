@@ -185,3 +185,81 @@ def test_db_cancelled_not_shown_as_list_revocation(client, store):
     assert "数据库作废卡" not in html
     saved = store.get_work_package(pkg["package_id"])
     assert not saved["matched"] and not saved["new_cards"]
+
+
+def _revoked_alongside_normal_package(store):
+    """构造「已匹配」包里混入撤销项的脏数据，验证各输出端仍严格剔除。"""
+    normal = {
+        "task_code": "OK-KEEP-001", "task_name": "正常工卡", "category": "发动机",
+        "task_type": "RST", "source": "例行", "card_ok": True,
+        "reminder_confirmed": True, "reminder_type": "例行", "status": "matched",
+        "tools": [{"device_name": "正常工具A", "part_number": "T-OK", "quantity": "1",
+                   "remark": "", "usage_type": ""}],
+        "materials": [{"material_name": "正常航材A", "part_number": "M-OK", "quantity": "1",
+                       "remark": "", "usage_type": ""}],
+        "manuals": [{"url": "http://tp3.sichuanair.com:8000/airnavx/document/OK/toc?itemId=OK",
+                     "label": "正常手册"}],
+    }
+    revoked = {
+        "task_code": "CX-DROP-002", "task_name": "撤销工卡", "category": "发动机",
+        "task_type": "RST", "source": "其他", "condition": "D", "card_ok": True,
+        "reminder_confirmed": True, "reminder_type": "例行", "status": "matched",
+        "tools": [{"device_name": "撤销工具X", "part_number": "T-CX", "quantity": "1",
+                   "remark": "", "usage_type": ""}],
+        "materials": [{"material_name": "撤销航材X", "part_number": "M-CX", "quantity": "1",
+                       "remark": "", "usage_type": ""}],
+        "manuals": [{"url": "http://tp3.sichuanair.com:8000/airnavx/document/CX/toc?itemId=CX",
+                     "label": "撤销手册"}],
+    }
+    pkg = _package([], "撤销全输出排除测试包")
+    pkg.update({
+        "matched": [normal, revoked],          # 故意把撤销项塞进 matched
+        "new_cards": [dict(revoked, task_code="CX-NEW-003")],  # 也塞进新卡区
+        "cancelled": [revoked],
+        "cancelled_count": 1,
+        "is_matched": True,
+        "generated_at": "2026-11-17 10:00",
+    })
+    return store.save_work_package(pkg)
+
+
+def _xlsx_text(response):
+    wb = openpyxl.load_workbook(io.BytesIO(response.data), read_only=True, data_only=True)
+    try:
+        return "\n".join(str(cell) for sheet in wb
+                         for row in sheet.iter_rows(values_only=True)
+                         for cell in row if cell is not None)
+    finally:
+        wb.close()
+
+
+def test_revoked_card_excluded_from_every_download(client, store):
+    """撤销工卡不进入需求单、提醒单、工具清单、航化清单（即使包里残留脏数据）。"""
+    pkg = _revoked_alongside_normal_package(store)
+    package_id = pkg["package_id"]
+    payload = {"package_id": package_id, "reg": "B-8162", "date": "2026-11-05"}
+
+    for url in ("/generate", "/generate/reminder",
+                "/generate/tool-list", "/generate/chemical-list"):
+        resp = client.post(url, data=payload)
+        assert resp.status_code == 200, f"{url} 返回 {resp.status_code}"
+        text = _xlsx_text(resp)
+        for leaked in ("撤销工具X", "撤销航材X", "CX-DROP-002", "CX-NEW-003", "T-CX", "M-CX"):
+            assert leaked not in text, f"{url} 泄漏了撤销数据：{leaked}"
+
+    # 正常卡仍应正常输出（防止过滤把好数据一起丢掉）
+    reminder_text = _xlsx_text(client.post("/generate/reminder", data=payload))
+    assert "正常工卡" in reminder_text
+    tool_text = _xlsx_text(client.post("/generate/tool-list", data=payload))
+    assert "正常工具A" in tool_text
+
+
+def test_revoked_card_excluded_from_reference_manuals(store):
+    """撤销工卡不进入参考手册清单。"""
+    from reqman.services.manuals_service import collect_manuals
+
+    pkg = _revoked_alongside_normal_package(store)
+    urls = [u for group in collect_manuals(store, pkg, "发动机") for u in group["urls"]]
+    assert any("itemId=OK" in u for u in urls)          # 正常卡手册保留
+    assert not any("itemId=CX" in u for u in urls)      # 撤销卡手册剔除
+

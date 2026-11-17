@@ -241,6 +241,50 @@ class TestSetCategorySync:
             assert card["category"] == "电子"
             assert card["tools"] == tools
 
+
+class TestSetManualsSync:
+    """sync_set_to_cards：工卡组参考手册与其他组数据一样同步到子卡"""
+
+    URL_A = "http://tp3.sichuanair.com:8000/airnavx/document/X/toc?itemId=A"
+    URL_B = "http://tp3.sichuanair.com:8000/airnavx/document/X/toc?itemId=B"
+
+    @staticmethod
+    def _add_cards(svc, prefix):
+        c1 = svc.add_card(f"{prefix}-001", "手册卡1", "发动机", "A", "")
+        c2 = svc.add_card(f"{prefix}-002", "手册卡2", "发动机", "A", "")
+        return [c1["id"], c2["id"]]
+
+    def test_new_set_syncs_manuals_to_cards(self, card_service):
+        """新建工卡组：组内参考手册同步到所有子卡"""
+        card_ids = self._add_cards(card_service, "MAN-SYNC")
+        manuals = [{"url": self.URL_A, "label": "主手册"}]
+        card_service.add_card_set(name="手册组", description="", category="发动机",
+                                  card_codes=["MAN-SYNC-001", "MAN-SYNC-002"],
+                                  manuals=manuals)
+        for cid in card_ids:
+            assert card_service.get_card(cid)["manuals"] == manuals
+
+    def test_update_set_syncs_manuals_overwrite(self, card_service):
+        """编辑工卡组：组手册覆盖子卡原手册（与工具/航材同口径）"""
+        card_ids = self._add_cards(card_service, "MAN-OW")
+        r = card_service.add_card_set(name="覆盖组", description="", category="发动机",
+                                      card_codes=["MAN-OW-001", "MAN-OW-002"],
+                                      manuals=[{"url": self.URL_A, "label": "旧"}])
+        new_manuals = [{"url": self.URL_B, "label": "新"}]
+        card_service.update_card_set(r["id"], manuals=new_manuals)
+        for cid in card_ids:
+            assert card_service.get_card(cid)["manuals"] == new_manuals
+
+    def test_sync_does_not_share_list_objects(self, card_service):
+        """同步后各子卡手册为独立副本，改动一张不影响另一张"""
+        card_ids = self._add_cards(card_service, "MAN-ISO")
+        card_service.add_card_set(name="隔离组", description="", category="发动机",
+                                  card_codes=["MAN-ISO-001", "MAN-ISO-002"],
+                                  manuals=[{"url": self.URL_A, "label": "x"}])
+        first = card_service.get_card(card_ids[0])
+        first["manuals"].append({"url": self.URL_B, "label": "y"})
+        assert len(card_service.get_card(card_ids[1])["manuals"]) == 1
+
     def test_sync_category_does_not_affect_cards_outside_set(self, card_service):
         """category 同步不影响组外卡（set_id 不匹配）"""
         outside = card_service.add_card("CAT-OUT-001", "组外卡", "机体", "A", "")

@@ -3,6 +3,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from reqman.services.connectors.session import LoginSessionStore
 
 
@@ -56,15 +58,14 @@ class TestLoginSessionStore:
         assert store.load() is None
         assert not path.exists()
 
-    def test_corrupt_file_returns_none(self, tmp_path: Path):
+    @pytest.mark.parametrize(("content", "label"), [
+        ("{bad json", "损坏 JSON"),
+        ("[]", "非 dict 顶层"),
+    ])
+    def test_unreadable_file_returns_none(self, tmp_path: Path, content, label):
         path = tmp_path / "session.json"
-        path.write_text("{bad json", encoding="utf-8")
-        assert LoginSessionStore(path).load() is None
-
-    def test_non_dict_file_returns_none(self, tmp_path: Path):
-        path = tmp_path / "session.json"
-        path.write_text("[]", encoding="utf-8")
-        assert LoginSessionStore(path).load() is None
+        path.write_text(content, encoding="utf-8")
+        assert LoginSessionStore(path).load() is None, label
 
     def test_mark_probe_preserves_account(self, tmp_path: Path):
         store = LoginSessionStore(tmp_path / "session.json")
