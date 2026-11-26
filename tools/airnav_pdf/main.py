@@ -90,11 +90,11 @@ def safe_segment(text: str, limit: int = 60) -> str:
     return (cleaned or "未命名")[:limit]
 
 
-def _unique_dir(path: Path) -> Path:
-    """同日重复导出不复用目录：已存在则加时间后缀，避免覆盖既有 PDF。"""
+def _unique_file(path: Path) -> Path:
+    """同日重复导出不覆盖既有文件：已存在则加时间后缀。"""
     if not path.exists():
         return path
-    return path.with_name(f"{path.name}_{time.strftime('%H%M%S')}")
+    return path.with_name(f"{path.stem}_{time.strftime('%H%M%S')}{path.suffix}")
 
 
 def pdf_name_from_url(url: str, index: int) -> str:
@@ -212,11 +212,15 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
 
 
 def make_zip(out_dir: Path, zip_path: Path) -> int:
-    """打包目录为 ZIP，返回文件数。"""
+    """把暂存目录打包为 ZIP，返回文件数。
+
+    压缩包内直接从专业目录开始（如 `机体/<工卡>/xxx.pdf`），
+    不带暂存目录名——用户解压即见有意义的结构。
+    """
     files = [p for p in out_dir.rglob("*") if p.is_file()]
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for path in files:
-            zf.write(path, path.relative_to(out_dir.parent))
+            zf.write(path, path.relative_to(out_dir))
     return len(files)
 
 
@@ -266,8 +270,8 @@ def main() -> int:
     stamp = time.strftime("%Y-%m-%d")
     stem = f"定检参考手册（{reg} {worklist.get('package', '')} {category}）{stamp}"
     out_root = Path(args.out).expanduser() if args.out else DEFAULT_OUTPUT_ROOT
-    out_dir = _unique_dir(out_root / stem)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_root.mkdir(parents=True, exist_ok=True)
+    zip_path = _unique_file(out_root / f"{stem}.zip")
 
     print("=" * 60)
     print(f"  工作包 : {worklist.get('package', '')}")
@@ -275,17 +279,23 @@ def main() -> int:
     print(f"  飞机   : {worklist.get('reg')}（MSN {worklist.get('msn')} / FSN {worklist.get('fsn')}）")
     print(f"  AirNavX: {airnav_base}")
     print(f"  分组   : {len(worklist['groups'])} 个，共 {sum(len(g['urls']) for g in worklist['groups'])} 个手册")
-    print(f"  输出   : {out_dir}")
+    print(f"  输出   : {zip_path.name}")
     print("=" * 60)
 
-    success, failed, errors = export_category(worklist, out_dir, headed=args.headed,
-                                              airnav_base=airnav_base)
+    # 在临时目录中暂存 PDF，完成后只产出 ZIP —— 桌面不留重复的文件夹
+    staging = Path(tempfile.mkdtemp(prefix="reqman_manuals_"))
+    try:
+        success, failed, errors = export_category(worklist, staging, headed=args.headed,
+                                                  airnav_base=airnav_base)
+        if not success:
+            print(f"\n>> 全部失败（{failed} 个），未生成压缩包")
+            for line in errors:
+                print(f"   - {line}")
+            return 1
 
-    if success:
-        zip_path = out_root / f"{out_dir.name}.zip"
-        count = make_zip(out_dir, zip_path)
-        print(f"\n>> 完成：成功 {success}，失败 {failed}；已打包 {count} 个文件")
-        print(f">> 压缩包：{zip_path}")
+        count = make_zip(staging, zip_path)
+        print(f"\n>> 完成：成功 {success}，失败 {failed}；已打包 {count} 份手册")
+        print(f">> 输出文件：{zip_path}")
         if errors:
             print("\n>> 以下手册未能导出：")
             for line in errors:
@@ -296,11 +306,8 @@ def main() -> int:
             print(f">> 请手动打开输出目录：{out_root}")
         # 部分成功仍视为完成（退出码 0），失败明细已列出，避免 BAT 误报「未完成」
         return 0
-
-    print(f"\n>> 全部失败（{failed} 个），未生成压缩包")
-    for line in errors:
-        print(f"   - {line}")
-    return 1
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 if __name__ == "__main__":

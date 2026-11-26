@@ -259,3 +259,101 @@ class TestAccessCodeLocation:
         assert "未找到 AirNavX Access code" in msg
         assert ".access_code" in msg
         assert "AIRNAV_ACCESS_CODE" in msg
+
+
+class TestManualPageCompatibility:
+    """不同手册页类型的就绪判据与打印流程（2026-11 实测校准）。
+
+    302S 机体 3 份手册：SHEET（插图页）、AMM（任务页）、IPC（部件页）。
+    此前三类都会「页面未就绪」或「PRINT_HTML_EMPTY」。
+    """
+
+    @staticmethod
+    def _ready_js():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        return mod.READY_JS, mod.CLICK_PRINT_JS, mod.CLICK_DISCLAIMER_JS
+
+    def test_ready_js_accepts_figure_pages(self):
+        """就绪判据不能只认 `TASK xx-xx`：插图页编号形如 Figure 21-52-23-…"""
+        ready, _, _ = self._ready_js()
+        assert "Figure" in ready, "插图页（SHEET/IPC）会被误判未就绪"
+        assert "hasBody" in ready, "缺少正文长度下限，登录页可能误判就绪"
+
+    def test_print_button_excludes_ng_hide(self):
+        """Print 按钮常驻 DOM，不可用时带 ng-hide：必须排除否则点击无效。"""
+        _, click, _ = self._ready_js()
+        assert "ng-hide" in click
+        assert "offsetParent" in click, "仅靠 display/visibility 无法排除被 Angular 隐藏的按钮"
+
+    def test_disclaimer_click_returns_outside_loop(self):
+        """免责声明按钮查找的 return 必须在循环外。
+
+        原实现把 `return false` 写在 for 内，第一个不匹配的按钮就会中断查找，
+        导致只含一个 PRINT 按钮的对话框也可能点不到。
+        """
+        _, _, disclaimer = self._ready_js()
+        body = disclaimer.split("=>", 1)[1]
+        loop_start = body.index("for (")
+        # 循环体必须整体闭合后才允许 return false
+        assert body.rindex("return false") > body.index("}") , "return false 疑似仍在循环内"
+        assert "return true" in body and loop_start < body.index("return true")
+
+    def test_no_manual_menu_click(self):
+        """不得臆造「Direct Print 下拉菜单」：ENABLE_PDF_BASKET=false 时无此交互。"""
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        assert not hasattr(mod, "CLICK_DIRECT_PRINT_JS"), \
+            "该菜单是 PDF basket 的隐藏 DOM，非正常打印流程"
+
+    def test_select_aircraft_skips_when_header_matches(self):
+        """地址已带 tailNumber 时页眉即为目标机号，不得再操作下拉。
+
+        实测：在 IPC 页操作适用性控件会破坏页面状态，随后捕获为空。
+        """
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import inspect
+
+        import browser as mod
+
+        src = inspect.getsource(mod.select_aircraft)
+        assert "read_header(page)" in src, "缺少页眉预检"
+        assert src.index("read_header") < src.index("listbox"), "预检必须在操作下拉之前"
+
+
+class TestOutputSingleZip:
+    """产物只留 ZIP：不生成重复的文件夹。"""
+
+    def test_export_writes_only_zip(self):
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import inspect
+
+        import main as tool
+
+        src = inspect.getsource(tool.main)
+        assert "mkdtemp" in src, "应在临时目录暂存 PDF，避免桌面留文件夹"
+        assert "shutil.rmtree" in src, "临时目录必须清理"
+        assert "_unique_file" in src, "ZIP 重名时应加时间后缀而非建目录"
+
+    def test_zip_paths_are_relative_to_staging(self):
+        """压缩包内从专业目录开始，不带暂存目录名。"""
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import inspect
+
+        import main as tool
+
+        src = inspect.getsource(tool.make_zip)
+        assert "relative_to(out_dir)" in src
+        assert "relative_to(out_dir.parent)" not in src

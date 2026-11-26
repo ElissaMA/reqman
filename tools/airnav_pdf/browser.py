@@ -59,7 +59,13 @@ RESTORE_CAPTURE_JS = """() => {
 }"""
 
 CLICK_PRINT_JS = """() => {
-  const visible = (b) => { const s = getComputedStyle(b); return s.display !== 'none' && s.visibility !== 'hidden'; };
+  const visible = (b) => {
+    const s = getComputedStyle(b);
+    if (s.display === 'none' || s.visibility === 'hidden') return false;
+    // AirNavX 用 Angular 的 ng-hide 类隐藏不可用按钮：IPC 插图页的 Print
+    // 按钮常驻 DOM 但带 ng-hide，点击无效，必须排除
+    return !String(b.className || '').includes('ng-hide') && b.offsetParent !== null;
+  };
   let btn = [...document.querySelectorAll('button[aria-label="Print"]')].find(visible);
   if (!btn) btn = [...document.querySelectorAll('button')].find((b) =>
     (b.querySelector('.material-icons')?.textContent) === 'print' && visible(b));
@@ -68,10 +74,30 @@ CLICK_PRINT_JS = """() => {
   return true;
 }"""
 
+# 判定页面是否提供打印能力：IPC/SHEET 等插图页可能只读，无 Print 入口
+HAS_PRINT_JS = """() => {
+  const picks = [...document.querySelectorAll('button[aria-label="Print"], button')];
+  return picks.some((b) => {
+    const hides = String(b.className || '').includes('ng-hide');
+    const s = getComputedStyle(b);
+    const shown = s.display !== 'none' && s.visibility !== 'hidden' && b.offsetParent !== null;
+    const isPrint = b.getAttribute('aria-label') === 'Print' ||
+      (b.querySelector('.material-icons')?.textContent) === 'print';
+    return isPrint && shown && !hides;
+  });
+}"""
+
+HAS_DISCLAIMER_JS = """() => !!document.querySelector('md-dialog.disclaimer-print-dialog button')"""
+
 CLICK_DISCLAIMER_JS = """() => {
-  for (const button of [...document.querySelectorAll('md-dialog.disclaimer-print-dialog button')]) {
-    if ((button.innerText || '').trim().toUpperCase().indexOf('PRINT') !== -1) { button.click(); return true; }
-    return false;
+  // 免责声明弹窗只有一个 PRINT 按钮，但对话框内可能还有隐藏/其他按钮：
+  // `return false` 必须放在循环外，否则第一个不匹配的按钮就会中断整个查找。
+  const buttons = [...document.querySelectorAll('md-dialog.disclaimer-print-dialog button')];
+  for (const button of buttons) {
+    if ((button.innerText || '').trim().toUpperCase().includes('PRINT')) {
+      button.click();
+      return true;
+    }
   }
   return false;
 }"""
@@ -82,11 +108,30 @@ READ_CAPTURE_JS = """() => {
   return chunks[0] || '';
 }"""
 
-READY_JS = """() => ({
-  btn: !!document.querySelector('button[aria-label="Print"]') ||
-       [...document.querySelectorAll('button .material-icons')].some((x) => x.textContent === 'print'),
-  modal: !!document.querySelector('#accessModal'),
-  task: /TASK \\d{2}-/.test(document.body.innerText || '')})"""
+READY_JS = """() => {
+  const text = document.body.innerText || '';
+  // 正文就绪判据：AMM 任务页含 "TASK 21-52-23-…"，但 SHEET/IPC 是插图页
+  // （编号形如 21-52-41-27J、Figure … (SHEET 1/3)），不含该格式。
+  // 故放宽为：正文足够 + 出现 AirNavX 正文标志之一。
+  const hasBody = text.length > 500;
+  const hasContent = /TASK \\d{2}-/.test(text) ||
+                     /Figure\\s+\\d{2}-\\d{2}-/i.test(text) ||
+                     /\\b(CHAPTER|SUBJECT|REFERENCES)\\b/i.test(text);
+  // Print 按钮常驻 DOM，但不可用时会带 ng-hide；必须排除，否则误判可导出
+  const printable = [...document.querySelectorAll('button[aria-label="Print"], button')].some((b) => {
+    const isPrint = b.getAttribute('aria-label') === 'Print' ||
+      (b.querySelector('.material-icons')?.textContent) === 'print';
+    if (!isPrint) return false;
+    if (String(b.className || '').includes('ng-hide')) return false;
+    const s = getComputedStyle(b);
+    return s.display !== 'none' && s.visibility !== 'hidden' && b.offsetParent !== null;
+  });
+  return {
+    btn: printable,
+    modal: !!document.querySelector('#accessModal'),
+    task: hasBody && hasContent,
+  };
+}"""
 
 PAGE_RULE = "<style>@page{size:A4;}</style>"
 CHARSET = '<meta charset="utf-8">'
@@ -145,9 +190,19 @@ def read_header(page) -> tuple[str, str, str] | None:
 def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> tuple[str, str, str]:
     """按 MSN+机号+FSN 精确选中飞机，并轮询确认页眉三项生效。
 
+    参考手册地址通常自带 `tailNumber`，页面已按该机渲染、页眉也显示目标机号。
+    此时**不要**再操作下拉：在 IPC 等页面上点开适用性控件会破坏页面状态
+    （实测选机后页眉读不到机号，随后 Print 捕获为空）。
+    仅当页眉与目标不一致时才走下拉流程。
+
     选项格式实测为 `06369 B-1882 - 452`；必须精确三段匹配，不能只 includes 机号
     （否则 B-1882 与 B-18820 之类会误选）。
     """
+    target = (msn, reg, fsn)
+    header = read_header(page)
+    if header == target:
+        return header          # 地址已带正确适用性，无需重新选择
+
     expected = f"{msn} {reg} - {fsn}"
     page.get_by_role("listbox", name="MSN - TN - FSN").click()
     page.wait_for_timeout(1200)
@@ -192,36 +247,50 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
     raise SystemExit("适用性选择后页眉未显示机号，无法确认导出对象")
 
 
-def print_capture(page, attempts: int = 2) -> str:
+def print_capture(page, attempts: int = 3) -> str:
     """Print 捕获：安装钩子 → 点击 → 轮询免责声明 → 轮询捕获结果。失败重载重试一次。"""
     for attempt in range(attempts):
         page.evaluate(DISMISS_JS)
         page.evaluate(INSTALL_CAPTURE_JS)
-        if not page.evaluate(CLICK_PRINT_JS):
-            page.evaluate(RESTORE_CAPTURE_JS)
-            raise RuntimeError("PRINT_BUTTON_NOT_FOUND")
-        deadline = time.monotonic() + 6
-        clicked = False
-        while time.monotonic() < deadline and not clicked:
-            clicked = page.evaluate(CLICK_DISCLAIMER_JS)
-            if not clicked:
-                page.wait_for_timeout(400)
-        deadline = time.monotonic() + 8
-        raw = ""
+        # 按钮可能在正文就绪后才由 Angular 渲染出来，轮询等待而非一次性判定
+        clicked_ok = False
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
+            if page.evaluate(CLICK_PRINT_JS):
+                clicked_ok = True
+                break
+            page.wait_for_timeout(500)
+        if not clicked_ok:
+            page.evaluate(RESTORE_CAPTURE_JS)
+            if attempt == 0:
+                page.reload()
+                page.wait_for_load_state("domcontentloaded")
+                wait_task_ready(page)
+                continue
+            raise RuntimeError("PRINT_BUTTON_NOT_FOUND")
+        # 单循环同时处理「免责声明点击」与「捕获结果轮询」：
+        # 拆成两个串行循环时，点击后到开始轮询之间存在时序间隙，
+        # 实测会导致同名页面约 50% 概率捕获为空（PRINT_HTML_EMPTY）。
+        deadline = time.monotonic() + 20
+        raw = ""
+        disclaimer_clicked = False
+        while time.monotonic() < deadline:
+            page.wait_for_timeout(300)
+            if not disclaimer_clicked and page.evaluate(HAS_DISCLAIMER_JS):
+                disclaimer_clicked = bool(page.evaluate(CLICK_DISCLAIMER_JS))
             raw = page.evaluate(READ_CAPTURE_JS)
             if raw:
                 break
-            page.wait_for_timeout(600)
         page.evaluate(RESTORE_CAPTURE_JS)
         page.evaluate(DISMISS_JS)
         if raw:
             return raw
-        if attempt == 0:
+        if attempt < attempts - 1:
             page.reload()
             page.wait_for_load_state("domcontentloaded")
             if not wait_task_ready(page):
-                break
+                continue
+            page.wait_for_timeout(1500)   # 给 Angular 渲染留出时间
     raise RuntimeError("PRINT_HTML_EMPTY")
 
 
