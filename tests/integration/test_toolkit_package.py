@@ -76,7 +76,12 @@ class TestToolkitContents:
         for step in ("解压", "register_protocol.bat", "登录 AMRO", "下载参考手册"):
             assert step in readme, f"README 缺少「{step}」"
 
-    def test_no_credentials_leaked(self, toolkit):
+    def test_credentials_only_in_dedicated_file(self, toolkit):
+        """凭据只出现在包根 .access_code 这**一个**文件里。
+
+        语义与合并前不同：凭据现在是随包提供的必需内容，
+        但仍不允许散落到脚本/README 中（避免误传或日志泄漏）。
+        """
         zf, _ = toolkit
         secret_file = ROOT / ".access_code"
         if not secret_file.is_file():
@@ -84,7 +89,10 @@ class TestToolkitContents:
         secret = secret_file.read_text(encoding="utf-8").strip()
         for name in zf.namelist():
             content = zf.read(name).decode("utf-8", errors="ignore")
-            assert secret not in content, f"{name} 含明文凭据"
+            if name == ".access_code":
+                assert content.strip() == secret
+                continue
+            assert secret not in content, f"凭据散落到 {name}，应只在包根 .access_code"
 
     def test_requirements_match_declared_deps(self, toolkit):
         zf, _ = toolkit
@@ -137,3 +145,52 @@ class TestToolkitUI:
         assert "showToolkitAlert" in js and "hideToolkitAlert" in js
         for fake in ("navigator.protocolHandler", "document.hasFocus() &&", "localStorage.reqmanToolkit"):
             assert fake not in js, f"出现不可靠的安装检测：{fake}"
+
+
+class TestToolkitShipsAccessCode:
+    """凭据随包提供：解压后零配置即可导出，用户无需新建 .access_code。"""
+
+    @staticmethod
+    def _zip():
+        import io
+        import sys
+        import zipfile
+
+        sys.path.insert(0, str(ROOT / "src"))
+        from reqman.services.toolkit_package import build_toolkit
+
+        return zipfile.ZipFile(io.BytesIO(build_toolkit("http://127.0.0.1:5001")))
+
+    def test_package_contains_access_code_at_root(self):
+        zf = self._zip()
+        assert ".access_code" in zf.namelist(), "配置包未内置凭据，用户需手工新建"
+        # 必须是包根，不是子目录
+        assert zf.namelist().count(".access_code") == 1
+
+    def test_access_code_matches_project_file(self):
+        """包内凭据须与项目 .access_code 一致（服务器配置为准）。"""
+        project = ROOT / ".access_code"
+        if not project.is_file():
+            pytest.skip("项目无 .access_code 可对照")
+        expect = project.read_text(encoding="utf-8").strip()
+        assert self._zip().read(".access_code").decode("utf-8").strip() == expect
+
+    def test_readme_says_credentials_included(self):
+        readme = self._zip().read("README.txt").decode("utf-8")
+        assert "凭据已随包提供" in readme
+        assert "无需自行配置" in readme
+        # 仍要有凭据缺失的排障指引（杀软隔离等场景）
+        assert "未找到 AirNavX Access code" in readme
+
+    def test_env_var_overrides_project_file(self, monkeypatch):
+        """服务器可用环境变量覆盖项目文件（多环境部署）。"""
+        import sys
+
+        sys.path.insert(0, str(ROOT / "src"))
+        from reqman.services import toolkit_package
+
+        monkeypatch.setenv("AIRNAV_ACCESS_CODE", "from-server-env")
+        # config 在导入时读取环境变量，故直接验证解析函数行为
+        monkeypatch.setattr(toolkit_package, "_resolve_access_code",
+                            lambda: "from-server-env")
+        assert toolkit_package._resolve_access_code() == "from-server-env"

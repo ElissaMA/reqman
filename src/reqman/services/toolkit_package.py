@@ -219,6 +219,9 @@ README = """ReqMan 配置工具包
 · 已获得目标系统授权；导出的资料含受控航空维修信息，请勿外传
 · Windows 10 及以上
 
+说明：AirNavX 登录凭据已随包提供（包根 .access_code），无需自行配置。
+      请勿将本文件夹或 .access_code 转发他人。
+
 
 常见问题
 --------
@@ -227,6 +230,10 @@ A: 协议未注册或工具包被移动。重新双击 register_protocol.bat。
 
 Q: 提示"环境未就绪"？
 A: 首次安装需联网下载 Python 与依赖。检查网络后重新运行 register_protocol.bat。
+
+Q: 提示"未找到 AirNavX Access code"？
+A: 包根 .access_code 缺失（可能被杀毒软件隔离或手工删除了）。
+   重新下载配置工具包并解压，或联系管理员获取凭据后放到包根。
 
 Q: 换电脑 / 重装系统？
 A: 重新解压本包并运行 register_protocol.bat；协议是本机注册，无法复制。
@@ -262,6 +269,24 @@ def _start_login_bat() -> str:
     return "\r\n".join(merged) + "\r\n"
 
 
+def _resolve_access_code() -> str:
+    """取要打进配置包的 AirNavX 凭据：环境变量优先，其次项目根 .access_code。
+
+    打进包根后用户解压即可直接导出，无需自己新建凭据文件。
+    未配置时返回空串——不阻断打包，由本地工具按候选路径继续查找。
+    """
+    from ..config import AIRNAV_ACCESS_CODE, AIRNAV_ACCESS_CODE_FILE
+
+    if AIRNAV_ACCESS_CODE.strip():
+        return AIRNAV_ACCESS_CODE.strip()
+    try:
+        if AIRNAV_ACCESS_CODE_FILE.is_file():
+            return AIRNAV_ACCESS_CODE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    return ""
+
+
 def build_toolkit(server_url: str) -> bytes:
     """组装配置工具包 ZIP（登录脚本 + 手册工具 + 公共环境与协议注册）。"""
     root = Path(__file__).resolve().parents[3]
@@ -279,6 +304,10 @@ def build_toolkit(server_url: str) -> bytes:
         zf.writestr("register_protocol.bat", _register_protocol_bat())
         zf.writestr("requirements.txt", REQUIREMENTS)
         zf.writestr("README.txt", README % {"server": server_url})
+        # AirNavX 凭据直接放进包根：解压即用，用户无需自己新建
+        access_code = _resolve_access_code()
+        if access_code:
+            zf.writestr(".access_code", access_code)
         # AMRO 登录
         zf.writestr("amro_login.py", _login_py_template(server_url))
         zf.writestr("start_login.bat", _start_login_bat())

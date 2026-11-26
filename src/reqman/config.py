@@ -109,6 +109,10 @@ AIRNAV_BASE_URL: str = os.getenv(
     "AIRNAV_BASE_URL", "http://tp3.sichuanair.com:8000/airnavx").rstrip("/")
 # 参考手册地址前缀白名单：工卡/工卡组保存的手册 URL 必须以其开头，避免误填外链。
 AIRNAV_URL_PREFIX: str = AIRNAV_BASE_URL + "/"
+# Access code 凭据来源（服务器构建配置工具包时打进包根，用户解压即可用）。
+# 优先环境变量，其次项目根 .access_code（该文件已被 .gitignore 忽略，不会入库）。
+AIRNAV_ACCESS_CODE: str = os.getenv("AIRNAV_ACCESS_CODE", "")
+AIRNAV_ACCESS_CODE_FILE: Path = BASE_DIR / ".access_code"
 
 # 自动创建 cookie 目录
 AMRO_COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
