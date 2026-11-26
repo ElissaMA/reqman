@@ -33,12 +33,40 @@ from browser import (
 )
 from urlclean import clean_url, is_airnav_url
 
-REPO = Path(__file__).resolve().parents[2]
-ACCESS_CODE_FILE = REPO / ".access_code"
+# 脚本所在目录：仓库内为 tools/airnav_pdf/，配置包解压后为包根目录。
+# 不能用 parents[N] 固定上溯——配置包里 main.py 就在根目录，parents[2] 会越界。
+TOOL_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_ROOT = Path.home() / "Desktop"
 # 兜底登录入口：正常情况下由服务器 /generate/manuals-worklist 下发 airnav_base；
 # 此处仅在手工运行且服务器未下发时使用（可用 --airnav-base 覆盖）。
 DEFAULT_AIRNAV_BASE = "http://tp3.sichuanair.com:8000/airnavx"
+
+
+def _access_code_candidates() -> list[Path]:
+    """凭据文件候选路径，按就近优先排序。
+
+    配置包场景：main.py 与 .access_code 同目录（用户放在包根）。
+    仓库场景：.access_code 在仓库根，即 TOOL_DIR 上溯两级。
+    两者都覆盖，且不依赖固定层级——避免解压位置不同就找不到。
+    """
+    paths = [
+        TOOL_DIR / ".access_code",                     # 配置包根目录
+        TOOL_DIR.parent / ".access_code",              # 上一级
+        *[p / ".access_code" for p in list(TOOL_DIR.parents)[:2]],  # 仓库根
+    ]
+    # 同机已装过 AMRO 登录配置包时可直接复用
+    paths += [
+        TOOL_DIR.parent / "airnav_research" / ".access_code",
+        Path.home() / "airnav_research" / ".access_code",
+        Path.home() / ".access_code",
+    ]
+    seen, out = set(), []
+    for p in paths:
+        key = str(p)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out
 
 
 def fetch_worklist(server: str, package_id: str, category: str) -> dict:
@@ -85,35 +113,33 @@ def pdf_name_from_url(url: str, index: int) -> str:
 def get_access_code() -> str:
     """读取 Access code，按序回退；绝不阻塞等待输入（配置包由协议唤起，无 TTY）。
 
-    查找顺序：环境变量 → 本项目 .access_code → 同级 airnav_research/.access_code。
-    全部缺失时明确报错并给出修复指引，而不是 getpass 挂起。
+    查找顺序：环境变量 → 脚本同目录 → 上溯两级 → 同机已存的 airnav_research。
+    全部缺失时明确报错并给出手工创建指引，而不是 getpass 挂起。
     """
-    candidates = [
-        os.environ.get("AIRNAV_ACCESS_CODE", "").strip(),
-    ]
-    for path in (
-        ACCESS_CODE_FILE,
-        REPO.parent / "airnav_research" / ".access_code",
-        Path.home() / "airnav_research" / ".access_code",
-    ):
-        if path.is_file():
-            try:
-                candidates.append(path.read_text(encoding="utf-8").strip())
-            except OSError:
-                pass
-    for code in candidates:
+    env_code = os.environ.get("AIRNAV_ACCESS_CODE", "").strip()
+    if env_code:
+        return env_code
+
+    locations = _access_code_candidates()
+    for path in locations:
+        if not path.is_file():
+            continue
+        try:
+            code = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
         if code:
-            if not ACCESS_CODE_FILE.is_file():
-                try:
-                    ACCESS_CODE_FILE.write_text(code, encoding="utf-8")
-                except OSError:
-                    pass
             return code
+
+    # 就近写入一份，供下次直接命中（失败不影响本次报错）
+    target = locations[0]
     raise SystemExit(
-        "未找到 AirNavX Access code。请任选其一：\n"
-        "  1) 在工具目录放置 .access_code（内容为明文码）；\n"
-        "  2) 设置环境变量 AIRNAV_ACCESS_CODE；\n"
-        "  3) 复用 AMRO 登录脚本已保存的 airnav_research/.access_code"
+        "未找到 AirNavX Access code。\n"
+        "请在其中任一位置创建 .access_code 文件（内容为明文码）：\n"
+        + "".join(f"  - {p}\n" for p in locations[:3])
+        + f"或设置环境变量 AIRNAV_ACCESS_CODE。\n"
+        f"（若本机已运行过 AMRO 登录脚本，可直接把其 "
+        f"airnav_research\\.access_code 复制到 {target}）"
     )
 
 

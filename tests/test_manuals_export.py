@@ -2,6 +2,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
 
@@ -195,3 +197,65 @@ class TestAirnavBaseConfig:
         tool.main()
         assert seen.get("base") == "http://server.example.com/airnavx", \
             f"应优先服务器下发值，实际 {seen}"
+
+
+class TestAccessCodeLocation:
+    """凭据查找不得依赖固定上溯层级。
+
+    2026-11 缺陷：REPO = parents[2] 在仓库内正确（tools/airnav_pdf/main.py），
+    但配置包解压后 main.py 就在包根，parents[2] 直接 IndexError，
+    用户看到的是崩溃而非「请放置 .access_code」。
+    """
+
+    @staticmethod
+    def _tool():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        return tool
+
+    def test_no_fixed_parents_index(self):
+        """源码不得再用 parents[N] 定位根目录。"""
+        src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
+        code = "\n".join(line for line in src.splitlines()
+                         if not line.lstrip().startswith("#"))
+        assert "parents[" not in code, "仍存在 parents[N] 固定上溯（配置包内会越界）"
+        assert "TOOL_DIR" in code
+
+    def test_candidates_cover_package_root_and_repo(self):
+        """候选路径需同时覆盖「配置包根目录」与「仓库根」。"""
+        tool = self._tool()
+        cands = [str(p) for p in tool._access_code_candidates()]
+        # 包根：脚本同目录
+        assert str(tool.TOOL_DIR) in cands[0]
+        # 仓库根：上溯两级
+        assert any(c.endswith(str(Path("需求单v1.0") / ".access_code")) or
+                   "需求单v1.0" in c for c in cands), f"未覆盖仓库根：{cands}"
+
+    def test_env_var_wins(self, monkeypatch):
+        tool = self._tool()
+        monkeypatch.setenv("AIRNAV_ACCESS_CODE", "from-env")
+        assert tool.get_access_code() == "from-env"
+
+    def test_reads_file_from_tool_dir(self, monkeypatch, tmp_path):
+        """凭据与 main.py 同目录时可读到（配置包场景）。"""
+        tool = self._tool()
+        monkeypatch.delenv("AIRNAV_ACCESS_CODE", raising=False)
+        secret = tmp_path / ".access_code"
+        secret.write_text("tool-dir-code", encoding="utf-8")
+        monkeypatch.setattr(tool, "TOOL_DIR", tmp_path)
+        assert tool.get_access_code() == "tool-dir-code"
+
+    def test_missing_gives_actionable_error(self, monkeypatch, tmp_path):
+        """全部缺失时应列出可创建路径，而不是越界崩溃。"""
+        tool = self._tool()
+        monkeypatch.delenv("AIRNAV_ACCESS_CODE", raising=False)
+        monkeypatch.setattr(tool, "TOOL_DIR", tmp_path / "empty")
+        with pytest.raises(SystemExit) as exc:
+            tool.get_access_code()
+        msg = str(exc.value)
+        assert "未找到 AirNavX Access code" in msg
+        assert ".access_code" in msg
+        assert "AIRNAV_ACCESS_CODE" in msg
