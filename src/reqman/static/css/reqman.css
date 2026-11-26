@@ -423,3 +423,40 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+/* 内联提示条：不打断操作，用于「功能未就绪」的下一步引导。
+   复用既有 token，不引入新配色体系。 */
+.inline-hint {
+    display: flex; align-items: flex-start; gap: 8px;
+    margin-top: 12px; padding: 9px 12px;
+    color: var(--rm-navy-800); background: var(--rm-blue-100);
+    border: 1px solid #b9d4f2; border-radius: var(--rm-radius-sm);
+    font-size: 12px; line-height: 1.55;
+}
+.inline-hint-mark {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; margin-top: 1px;
+    color: var(--rm-surface); background: var(--rm-blue-600);
+    border-radius: 50%; font-size: 11px; font-weight: 700; font-style: normal;
+}
+.inline-hint-text { flex: 1 1 auto; }
+.inline-hint-text a { color: var(--rm-blue-600); font-weight: 600; text-decoration: underline; }
+.inline-hint-text a:focus-visible { outline: none; box-shadow: var(--rm-focus); border-radius: 3px; }
+.inline-hint-text code {
+    padding: 1px 4px; color: var(--rm-ink); background: var(--rm-surface);
+    border: 1px solid var(--rm-line-strong); border-radius: 3px; font-size: 11px;
+}
+.inline-hint-close {
+    flex: none; padding: 0 3px; color: var(--rm-muted);
+    background: none; border: 0; font-size: 16px; line-height: 1; cursor: pointer;
+}
+.inline-hint-close:hover { color: var(--rm-ink); }
+.inline-hint-close:focus-visible { outline: none; box-shadow: var(--rm-focus); border-radius: 3px; }
+.topbar-alert .toolbar-alert-close {
+    margin-left: 6px; padding: 0 2px; color: inherit;
+    background: none; border: 0; font-size: 14px; line-height: 1; opacity: .65; cursor: pointer;
+}
+.topbar-alert .toolbar-alert-close:hover { opacity: 1; }
+.topbar-alert .toolbar-alert-close:focus-visible { outline: none; box-shadow: var(--rm-focus); border-radius: 3px; }
+.topbar-alert a { color: inherit; font-weight: 600; text-decoration: underline; }
+.topbar-alert code { padding: 1px 3px; background: rgba(255,255,255,.7); border-radius: 3px; font-size: 11px; }

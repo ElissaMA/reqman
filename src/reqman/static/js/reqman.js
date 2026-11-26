@@ -551,6 +551,25 @@
     window.amroSession = { ready: false, state: 'none', message: '', account: null, loginAt: null, duration: 0 };
     var probeInFlight = null;
     var loginPollTimer = null;
+
+    // 配置工具包引导：不检测是否安装（浏览器无法可靠判断自定义协议），
+    // 只在操作未成功时给出内联提示，不打断、不弹窗。
+    function showToolkitAlert() {
+        var el = byId('toolkitAlert');
+        if (!el) return;
+        el.innerHTML = '未能唤起本地工具。若首次使用，请先 <a href="/toolkit/setup-package" data-download>下载配置工具包</a>' +
+            '，解压后双击 <code>register_protocol.bat</code>，再回来重试。' +
+            '<button type="button" class="toolbar-alert-close" aria-label="关闭提示"' +
+            ' onclick="this.parentNode.style.display=\'none\'">&times;</button>';
+        el.style.display = 'block';
+    }
+    function hideToolkitAlert() {
+        var el = byId('toolkitAlert');
+        if (el) el.style.display = 'none';
+    }
+    window.showToolkitAlert = showToolkitAlert;
+    window.hideToolkitAlert = hideToolkitAlert;
+
     function formatLoginDuration(seconds) {
         seconds = Math.max(parseInt(seconds || 0, 10), 0);
         return Math.floor(seconds / 86400) + '天' + Math.floor((seconds % 86400) / 3600) + '小时' + Math.floor((seconds % 3600) / 60) + '分钟';
@@ -614,13 +633,25 @@
             login.addEventListener('click', function () {
                 var baseline = { loginAt: window.amroSession.loginAt, account: window.amroSession.account };
                 if (loginPollTimer) window.clearInterval(loginPollTimer);
+                hideToolkitAlert();
                 window.safeToast('登录脚本已启动，请在 AMRO 页面完成登录', 'info', 8000);
                 window.location.href = 'ReqManLogin://' + window.location.host;
                 var startedAt = Date.now();
+                // 不检测协议是否安装：15 秒内会话仍未变化则给出内联引导，
+                // 已安装的话登录脚本通常会在此期间推进状态，提示自然被覆盖。
+                window.setTimeout(function () {
+                    if (!loginPollTimer) return;                 // 已成功，不再提示
+                    if (window.amroSession.ready && window.amroSession.loginAt !== baseline.loginAt) return;
+                    showToolkitAlert();
+                }, 15000);
                 loginPollTimer = window.setInterval(function () {
                     window.amroCheckNow().then(function (state) {
                         var isNew = state.ready && (!baseline.loginAt || state.loginAt !== baseline.loginAt || state.account !== baseline.account);
-                        if (isNew) { window.clearInterval(loginPollTimer); loginPollTimer = null; window.safeToast('AMRO 登录成功', 'success', 5000); }
+                        if (isNew) {
+                            window.clearInterval(loginPollTimer); loginPollTimer = null;
+                            hideToolkitAlert();
+                            window.safeToast('AMRO 登录成功', 'success', 5000);
+                        }
                         else if (Date.now() - startedAt >= 300000) { window.clearInterval(loginPollTimer); loginPollTimer = null; window.safeToast('等待登录脚本超时，请确认已运行最新配置包', 'warning', 8000); }
                     });
                 }, 2000);

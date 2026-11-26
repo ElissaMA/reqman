@@ -75,8 +75,7 @@ class TestInventoryPage:
         resp = client.get("/inventory")
         assert resp.status_code == 200
         html = resp.get_data(as_text=True)
-        # 「新建配置」已迁表头（base.html 链接），库存页仍可经表头触达
-        assert 'href="/inventory/setup-package"' in html
+        # 配置包入口已合并到表头（base.html），库存页自身不再有独立按钮
         assert 'id="amroStatus"' in html
         # 查询区保留
         assert 'id="zoneDemand"' in html
@@ -131,7 +130,7 @@ class TestSession:
 
 class TestSetupPackage:
     def test_downloads_zip(self, client):
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
         assert resp.mimetype in ("application/zip", "application/x-zip-compressed")
         content = resp.data
@@ -146,8 +145,8 @@ class TestSetupPackage:
         return zf.read("start_login.bat").decode("utf-8")
 
     def test_bat_foreground_auto_exit(self, client):
-        """ZIP 内 start_login.bat 前台运行、成功自动退出、失败传播退出码，不再要求回车。"""
-        resp = client.get("/inventory/setup-package")
+        """ZIP 内 start_login.bat 前台运行、成功自动退出、失败传播退出码。"""
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
         bat = self._bat_source(resp)
         assert "start /min" not in bat
@@ -158,26 +157,29 @@ class TestSetupPackage:
 
     def test_register_protocol_bat_self_locating(self, client):
         """register_protocol.bat 协议自定位（%~dp0，解压任意位置有效）+ 注册后立即启动登录，无桌面硬编码。"""
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
         zf = zipfile.ZipFile(io.BytesIO(resp.data))
         bat = zf.read("register_protocol.bat").decode("utf-8")
         assert 'reg add "HKCU\\Software\\Classes\\ReqManLogin\\shell\\open\\command" /ve /d' in bat
-        assert '"%~dp0start_login.bat"' in bat          # 协议指向自身目录
+        assert "%~dp0start_login.bat" in bat            # 登录协议指向自身目录
+        assert "%~dp0start_manuals.bat" in bat          # 手册协议指向自身目录
+        assert "install.bat" in bat                      # 注册后自动准备环境
         assert '%%1' in bat                             # 保留 URL 参数占位
         assert "%DESK%" not in bat                      # 不再探测桌面路径
-        assert "amro_login_setup" not in bat
-        assert 'call "%~dp0start_login.bat"' in bat     # 注册完成后立即启动登录
-        assert "exit /b %LOGIN_EXIT%" in bat            # 传播登录退出码，不再无条件 pause
+        assert "reqman_toolkit_setup" not in bat
+        # 合并后注册完不再直接启动登录，而是先准备环境
+        assert 'call "%~dp0install.bat"' in bat
         readme = zf.read("README.txt").decode("utf-8")
-        assert "解压到【任意位置】" in readme
-        assert "无需点击页面按钮" in readme or "无需在窗口内回车" in readme
+        assert "三步安装" in readme or "解压到" in readme
+        assert "登录 AMRO" in readme and "下载参考手册" in readme
 
     def test_bat_install_compat(self, client):
         """ZIP 内 start_login.bat 安装兼容性：引号 cd、新镜像、代理豁免、免 Python 装 uv、venv 实跑校验。"""
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
-        bat = self._bat_source(resp)
+        zf = zipfile.ZipFile(io.BytesIO(resp.data))
+        bat = zf.read("install.bat").decode("utf-8")
         assert 'cd /d "%~dp0"' in bat
         assert "python-build-standalone" in bat
         assert "set NO_PROXY=*" in bat
@@ -200,7 +202,7 @@ class TestSetupPackage:
         assert "venv .runtime\\venv --seed" in bat
         assert "venv .runtime\\venv\r\n" in bat
         assert "pypi.tuna.tsinghua.edu.cn" in bat
-        assert 'python -c "import playwright"' in bat
+        assert 'python -c "import httpx, playwright"' in bat
         assert "--force-reinstall playwright" in bat
 
     def _py_source(self, resp) -> str:
@@ -211,7 +213,7 @@ class TestSetupPackage:
         """未配置 AMRO_PUBLIC_URL → 回退当前访问地址（host_url）。"""
         import reqman.blueprints.inventory_bp as bp_mod
         monkeypatch.setattr(bp_mod, "AMRO_PUBLIC_URL", "")
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
         src = self._py_source(resp)
         assert 'SERVER_URL = "http://localhost"' in src
@@ -221,7 +223,7 @@ class TestSetupPackage:
 
     def test_py_uses_system_browser_chrome_to_msedge(self, client):
         """amro_login.py 三级回退：Chrome → Edge → 显式 Edge 路径，弃用 chromium 下载。"""
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
         src = self._py_source(resp)
         assert '{"channel": "chrome"}' in src
@@ -234,7 +236,7 @@ class TestSetupPackage:
 
     def test_py_login_version_and_auto_probe(self, client):
         """amro_login.py 注入 LOGIN_VERSION=5，且为自动探活上传（无回车/无完成按钮）。"""
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
         src = self._py_source(resp)
         assert 'LOGIN_VERSION = "5"' in src
@@ -249,7 +251,7 @@ class TestSetupPackage:
         """配置 AMRO_PUBLIC_URL → 注入配置的公网地址。"""
         import reqman.blueprints.inventory_bp as bp_mod
         monkeypatch.setattr(bp_mod, "AMRO_PUBLIC_URL", "http://8.137.15.167")
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         assert resp.status_code == 200
         src = self._py_source(resp)
         assert 'SERVER_URL = "http://8.137.15.167"' in src
@@ -271,12 +273,12 @@ class TestHostAllowlist:
         monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "")
         monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", ["reqman.example.com"])
         # 非 AJAX 走 flash+redirect（302），AJAX 直接 400；两者都不产出配置包
-        resp = client.get("/inventory/setup-package",
+        resp = client.get("/toolkit/setup-package",
                           headers={"Host": "evil.example.com"})
         assert resp.status_code in (302, 400)
         assert "zip" not in (resp.headers.get("Content-Type") or "").lower()
 
-        ajax = client.get("/inventory/setup-package",
+        ajax = client.get("/toolkit/setup-package",
                           headers={"Host": "evil.example.com",
                                    "X-Requested-With": "XMLHttpRequest"})
         assert ajax.status_code == 400
@@ -287,7 +289,7 @@ class TestHostAllowlist:
 
         monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "")
         monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", [])
-        resp = client.get("/inventory/setup-package", headers={"Host": "8.137.15.167"})
+        resp = client.get("/toolkit/setup-package", headers={"Host": "8.137.15.167"})
         assert resp.status_code == 200
 
     def test_allows_listed_host(self, client, monkeypatch):
@@ -295,14 +297,14 @@ class TestHostAllowlist:
 
         monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "")
         monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", ["reqman.example.com"])
-        resp = client.get("/inventory/setup-package", headers={"Host": "reqman.example.com"})
+        resp = client.get("/toolkit/setup-package", headers={"Host": "reqman.example.com"})
         assert resp.status_code == 200
 
     def test_public_url_always_used(self, client, monkeypatch):
         import reqman.blueprints.inventory_bp as bp
 
         monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "http://8.137.15.167")
-        resp = client.get("/inventory/setup-package", headers={"Host": "anything.invalid"})
+        resp = client.get("/toolkit/setup-package", headers={"Host": "anything.invalid"})
         assert resp.status_code == 200
 
     def test_package_carries_allowed_hosts(self, client, monkeypatch):
@@ -311,7 +313,7 @@ class TestHostAllowlist:
 
         monkeypatch.setattr(bp, "AMRO_PUBLIC_URL", "http://8.137.15.167")
         monkeypatch.setattr(bp, "AMRO_ALLOWED_HOSTS", ["extra.example.com"])
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")
         src = zipfile.ZipFile(io.BytesIO(resp.data)).read("amro_login.py").decode("utf-8")
 
         assert "8.137.15.167" in src

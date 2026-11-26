@@ -1,0 +1,139 @@
+"""配置工具包（合并登录 + 参考手册）契约测试。
+
+2026-11 合并：两个包依赖相同（httpx + playwright）、共用同一套 uv 与 .runtime，
+分开发放导致用户装两遍。现合并为一个包，一次注册两个协议。
+"""
+import io
+import zipfile
+from pathlib import Path
+from typing import ClassVar
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]   # tests/integration/ → 仓库根
+
+
+@pytest.fixture(scope="module")
+def toolkit():
+    import sys
+    sys.path.insert(0, str(ROOT / "src"))
+    from reqman.services.toolkit_package import build_toolkit
+
+    data = build_toolkit("http://8.137.15.167")
+    return zipfile.ZipFile(io.BytesIO(data)), data
+
+
+class TestToolkitContents:
+    EXPECTED: ClassVar[set[str]] = {
+        "install.bat", "register_protocol.bat", "requirements.txt", "README.txt",
+        "amro_login.py", "start_login.bat",
+        "main.py", "browser.py", "urlclean.py", "start_manuals.bat",
+    }
+
+    def test_contains_both_tools(self, toolkit):
+        zf, _ = toolkit
+        assert self.EXPECTED <= set(zf.namelist()), \
+            f"缺少文件：{self.EXPECTED - set(zf.namelist())}"
+
+    def test_registers_both_protocols(self, toolkit):
+        zf, _ = toolkit
+        reg = zf.read("register_protocol.bat").decode("utf-8")
+        assert "ReqManLogin" in reg and "start_login.bat" in reg
+        assert "ReqManManuals" in reg and "start_manuals.bat" in reg
+        # 两个协议各自独立注册，不互相覆盖
+        assert reg.count("reg add") >= 6
+
+    def test_shared_installer_called_by_both_starters(self, toolkit):
+        """环境安装单点化：两个启动脚本都走 install.bat，不各写一套。"""
+        zf, _ = toolkit
+        for name in ("start_login.bat", "start_manuals.bat"):
+            src = zf.read(name).decode("utf-8")
+            assert "install.bat" in src, f"{name} 未调用公共安装器"
+        # 重复的安装逻辑必须已被移除
+        login = zf.read("start_login.bat").decode("utf-8")
+        assert "uv_install" not in login, "start_login.bat 仍内嵌 uv 下载逻辑"
+        assert "venv .runtime" not in login, "start_login.bat 仍内嵌 venv 创建逻辑"
+
+    def test_login_bat_keeps_protocol_parsing(self, toolkit):
+        """改造安装段不能误删协议参数解析（历史缺陷：参数丢失回退 127.0.0.1）。"""
+        zf, _ = toolkit
+        login = zf.read("start_login.bat").decode("utf-8")
+        assert "!ARG:ReqManLogin://=!" in login
+        assert '--server "!SERVER_ARG!"' in login
+        assert ":run" in login
+
+    def test_server_url_injected(self, toolkit):
+        zf, _ = toolkit
+        assert "8.137.15.167" in zf.read("amro_login.py").decode("utf-8")
+        readme = zf.read("README.txt").decode("utf-8")
+        assert "8.137.15.167" in readme
+        assert "%(" not in readme, "README 有未替换占位符"
+
+    def test_readme_has_three_step_guide(self, toolkit):
+        """引导文案必须可操作：解压 → 注册 → 使用。"""
+        zf, _ = toolkit
+        readme = zf.read("README.txt").decode("utf-8")
+        for step in ("解压", "register_protocol.bat", "登录 AMRO", "下载参考手册"):
+            assert step in readme, f"README 缺少「{step}」"
+
+    def test_no_credentials_leaked(self, toolkit):
+        zf, _ = toolkit
+        secret_file = ROOT / ".access_code"
+        if not secret_file.is_file():
+            pytest.skip("无 .access_code 可对照")
+        secret = secret_file.read_text(encoding="utf-8").strip()
+        for name in zf.namelist():
+            content = zf.read(name).decode("utf-8", errors="ignore")
+            assert secret not in content, f"{name} 含明文凭据"
+
+    def test_requirements_match_declared_deps(self, toolkit):
+        zf, _ = toolkit
+        req = zf.read("requirements.txt").decode("utf-8")
+        assert "httpx" in req and "playwright" in req
+
+
+class TestToolkitRoutes:
+    def test_new_route_returns_zip(self, client):
+        resp = client.get("/toolkit/setup-package")
+        assert resp.status_code == 200
+        assert "zip" in resp.headers["Content-Type"].lower()
+        assert "reqman_toolkit_setup" in resp.headers.get("Content-Disposition", "")
+        zf = zipfile.ZipFile(io.BytesIO(resp.data))
+        assert "register_protocol.bat" in zf.namelist()
+
+    @pytest.mark.parametrize("legacy", [
+        "/inventory/setup-package",
+        "/generate/manuals-package",
+    ])
+    def test_legacy_routes_redirect(self, client, legacy):
+        """旧链接 302 到新包，避免已发出的书签/文档失效。"""
+        resp = client.get(legacy, follow_redirects=False)
+        assert resp.status_code == 302
+        assert resp.headers["Location"].endswith("/toolkit/setup-package")
+
+
+class TestToolkitUI:
+    """引导方式：内联提示，不弹窗、不做伪检测。"""
+
+    def test_header_has_single_toolkit_entry(self):
+        html = (ROOT / "src/reqman/templates/base.html").read_text(encoding="utf-8")
+        assert "/toolkit/setup-package" in html
+        assert "配置工具包" in html
+        # 旧的独立登录包按钮已移除
+        assert "/inventory/setup-package" not in html
+        assert "下载登录配置包" not in html
+
+    def test_preview_has_inline_hint_not_button(self):
+        html = (ROOT / "src/reqman/templates/generate/form.html").read_text(encoding="utf-8")
+        assert "manualToolkitHint" in html, "缺少内联提示区"
+        assert "inline-hint" in html
+        # 预览页不再有独立配置包按钮
+        assert "/generate/manuals-package" not in html
+        assert 'href="/toolkit/setup-package"' in html
+
+    def test_no_fake_detection_in_js(self):
+        """不得出现伪检测（浏览器无法可靠查询自定义协议注册状态）。"""
+        js = (ROOT / "src/reqman/static/js/reqman.js").read_text(encoding="utf-8")
+        assert "showToolkitAlert" in js and "hideToolkitAlert" in js
+        for fake in ("navigator.protocolHandler", "document.hasFocus() &&", "localStorage.reqmanToolkit"):
+            assert fake not in js, f"出现不可靠的安装检测：{fake}"

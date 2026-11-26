@@ -1,6 +1,5 @@
 """生成需求单蓝图 — 预览 + 下载 Excel + 提醒单（纯同步）+ 工卡改版下载"""
 
-import io
 import logging
 import re
 from datetime import datetime
@@ -12,7 +11,6 @@ from ..config import AIRNAV_BASE_URL, CATEGORIES, CATEGORY_ORDER, CONDITION_DEFA
 from ..services.amro_sync import build_package_label
 from ..services.checklist_generator import generate_chemical_list, generate_tool_list
 from ..services.form_generator import generate_form
-from ..services.manuals_package import build_package
 from ..services.manuals_service import collect_manuals
 from ..services.manuals_service import summary as manuals_summary_of
 from ..services.reminder_generator import generate_reminder
@@ -416,12 +414,8 @@ def package_version_report():
 
 @generate_bp.route("/generate/manuals-package")
 def manuals_package():
-    """下载「参考手册导出」本地工具配置包（一次性注册 ReqManManuals:// 协议）。"""
-    server_url = request.host_url.rstrip("/")
-    data = build_package(server_url)
-    return send_file(io.BytesIO(data), as_attachment=True,
-                     download_name="airnav_manuals_setup.zip",
-                     mimetype="application/zip")
+    """[已合并] 参考手册配置包并入配置工具包，旧链接跳转到新地址。"""
+    return redirect("/toolkit/setup-package", code=302)
 
 
 @generate_bp.route("/generate/manuals-summary")

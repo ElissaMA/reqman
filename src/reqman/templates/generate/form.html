@@ -71,8 +71,17 @@
         <button type="button" class="btn-download dropdown-toggle" id="manualExportBtn" data-bs-toggle="dropdown" aria-expanded="false">下载参考手册</button>
         <ul class="dropdown-menu" id="manualCategoryMenu" aria-labelledby="manualExportBtn"></ul>
     </div>
-    <a class="btn-download" href="/generate/manuals-package"
-       title="首次使用需先下载配置包并运行 register_protocol.bat 注册本地协议">配置本地工具</a>
+</div>
+{# 未安装时的内联提示：不打断操作，随点击出现 #}
+<div id="manualToolkitHint" class="inline-hint" style="display:none" role="status" aria-live="polite">
+    <span class="inline-hint-mark" aria-hidden="true">i</span>
+    <span class="inline-hint-text">
+        未能唤起本地导出工具。若这是首次使用，请先
+        <a href="/toolkit/setup-package" data-download>下载配置工具包</a>
+        ，解压后双击 <code>register_protocol.bat</code>（约 1-2 分钟），再回来重试。
+    </span>
+    <button type="button" class="inline-hint-close" aria-label="关闭提示"
+            onclick="document.getElementById('manualToolkitHint').style.display='none'">&times;</button>
 </div>
 
 {% endif %}
@@ -119,10 +128,14 @@ window.addEventListener('message', function(event) { if (event.data && event.dat
             '/?package=' + encodeURIComponent(PACKAGE_ID) +
             '&category=' + encodeURIComponent(category);
 
-        // 协议未注册时浏览器静默忽略、页面毫无反应，用户不知道下一步做什么
-        window.safeToast('正在唤起本地工具…若窗口未出现，请点「配置本地工具」注册协议',
-                         'info', 10000);
+        // 不检测是否安装（浏览器无法可靠判断自定义协议）：
+        // 触发协议后若窗口未出现，用内联提示给出下一步，不打断操作。
         window.location.href = target;
+        var hint = document.getElementById('manualToolkitHint');
+        if (hint) {
+            hint.style.display = 'flex';
+            window.__toolkitHintShownAt = Date.now();
+        }
     });
 })();
 </script>

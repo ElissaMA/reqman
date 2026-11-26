@@ -128,7 +128,28 @@ def _resolve_server_url() -> str:
 
 @inventory_bp.route("/inventory/setup-package", methods=["GET"])
 def setup_package():
-    """动态生成登录脚本配置包 ZIP（注入配置的公网地址，未配置回退当前访问地址）。"""
+    """[已合并] 登录配置包已并入配置工具包，旧链接跳转到新地址。"""
+    return redirect("/toolkit/setup-package", code=302)
+
+
+@inventory_bp.route("/toolkit/setup-package", methods=["GET"])
+def toolkit_setup_package():
+    """配置工具包 ZIP：一次安装同时启用 AMRO 登录与参考手册导出。
+
+    合并原因：两者依赖相同（httpx + playwright）、共用同一套 uv 与 .runtime，
+    分开发放导致用户装两遍、引导两套。环境安装抽到包内 install.bat 共用。
+    """
+    from ..services.toolkit_package import build_toolkit
+
+    server_url = _resolve_server_url()
+    data = build_toolkit(server_url)
+    return send_file(io.BytesIO(data), as_attachment=True,
+                     download_name="reqman_toolkit_setup.zip",
+                     mimetype="application/zip")
+
+
+def _legacy_setup_package():
+    """旧登录配置包生成逻辑（保留供回归对照，路由已切到工具包）。"""
     server_url = _resolve_server_url()
     py_source = _login_py_template(server_url)
     bat_source = _login_bat_template()

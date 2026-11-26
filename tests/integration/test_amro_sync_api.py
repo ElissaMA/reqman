@@ -32,7 +32,7 @@ class TestHeaderLogin:
     """Task 2: AMRO 登录三件套迁表头，库存查询页只留查询"""
 
     def test_setup_package_contains_protocol_bat(self, client):
-        resp = client.get("/inventory/setup-package")
+        resp = client.get("/toolkit/setup-package")   # 已合并为配置工具包
         assert resp.status_code == 200
         with zipfile.ZipFile(io.BytesIO(resp.data)) as zf:
             assert "register_protocol.bat" in zf.namelist()
