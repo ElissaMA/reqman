@@ -71,6 +71,8 @@
         <button type="button" class="btn-download dropdown-toggle" id="manualExportBtn" data-bs-toggle="dropdown" aria-expanded="false">下载参考手册</button>
         <ul class="dropdown-menu" id="manualCategoryMenu" aria-labelledby="manualExportBtn"></ul>
     </div>
+    <a class="btn-download" href="/generate/manuals-package"
+       title="首次使用需先下载配置包并运行 register_protocol.bat 注册本地协议">配置本地工具</a>
 </div>
 
 {% endif %}
@@ -113,10 +115,14 @@ window.addEventListener('message', function(event) { if (event.data && event.dat
         var btn = event.target.closest('button[data-category]');
         if (!btn || btn.disabled) return;
         var category = btn.getAttribute('data-category');
-        window.safeToast('参考手册导出已启动，请在本地工具窗口查看进度', 'info', 8000);
-        window.location.href = 'ReqManManuals://' + window.location.host +
+        var target = 'ReqManManuals://' + window.location.host +
             '/?package=' + encodeURIComponent(PACKAGE_ID) +
             '&category=' + encodeURIComponent(category);
+
+        // 协议未注册时浏览器静默忽略、页面毫无反应，用户不知道下一步做什么
+        window.safeToast('正在唤起本地工具…若窗口未出现，请点「配置本地工具」注册协议',
+                         'info', 10000);
+        window.location.href = target;
     });
 })();
 </script>
