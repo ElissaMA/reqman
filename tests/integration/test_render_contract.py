@@ -439,3 +439,62 @@ class TestAllValidationFailuresRerender:
         assert "组工具" in _row_values(html, "tool_name[]")
         assert "组手册" in _row_values(html, "manual_label[]")
         assert "组改名" in _input_values(html, "name")
+
+
+class TestPreviewManualsEndToEnd:
+    """端到端：工卡填手册 → 匹配 → 预览页下拉可用（2026-11 ACM 卡缺陷）。"""
+
+    def test_preview_shows_manuals_count(self, client, store):
+        """预览页内嵌的 manuals-summary 必须反映已填手册条数。"""
+        import uuid
+
+        code = f"ACM-{uuid.uuid4().hex[:6]}"
+        svc = client.application.extensions["card_service"]
+        svc.add_card(code, "ACM检查", "机体")
+        card = next(c for c in svc.list_cards() if c["task_code"] == code)
+        svc.update_card(card["id"],
+                        tools_confirmed=True, materials_confirmed=True,
+                        reminder_confirmed=True, reminder_type="一般提醒",
+                        manuals=[{"url": "http://tp3.sichuanair.com:8000/airnavx/document/A/toc?itemId=E1",
+                                  "label": "手册1"},
+                                 {"url": "http://tp3.sichuanair.com:8000/airnavx/document/B/toc?itemId=E2",
+                                  "label": "手册2"}])
+        pkg = store.save_work_package({
+            "reg": "B-302S", "description": "32A端到端", "date": "2026-11-26",
+            "aircraft_info": {"reg": "B-302S", "description": "32A端到端"},
+            "all_items": [{"task_code": code, "task_name": "ACM检查", "category": "机体",
+                           "task_type": "RST", "source": "例行"}],
+        })
+        pid = pkg["package_id"]
+        assert client.post(f"/packages/{pid}/rematch", headers=AJAX).status_code == 200
+
+        resp = client.get("/generate/manuals-summary",
+                          query_string={"package_id": pid}, headers=AJAX)
+        assert resp.get_json()["data"]["机体"] == 2, "预览页下拉应显示 2 条"
+
+        worklist = client.get("/generate/manuals-worklist",
+                              query_string={"package_id": pid, "category": "机体"},
+                              headers=AJAX)
+        assert worklist.status_code == 200
+        urls = [u for g in worklist.get_json()["data"]["groups"] for u in g["urls"]]
+        assert len(urls) == 2
+
+    def test_preview_html_has_export_dropdown(self, client, store):
+        """预览页必须渲染「下载参考手册」下拉容器。"""
+        import uuid
+
+        code = f"ACM-{uuid.uuid4().hex[:6]}"
+        svc = client.application.extensions["card_service"]
+        svc.add_card(code, "ACM检查", "机体")
+        pkg = store.save_work_package({
+            "reg": "B-302S", "description": "下拉测试", "date": "2026-11-26",
+            "aircraft_info": {"reg": "B-302S", "description": "下拉测试"},
+            "all_items": [{"task_code": code, "task_name": "ACM检查", "category": "机体",
+                           "task_type": "RST", "source": "例行"}],
+        })
+        pid = pkg["package_id"]
+        client.post(f"/packages/{pid}/rematch", headers=AJAX)
+        html = client.get(f"/generate?package_id={pid}").get_data(as_text=True)
+        assert 'id="manualExportBtn"' in html
+        assert 'id="manualCategoryMenu"' in html
+        assert "/generate/manuals-summary" in html

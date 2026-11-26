@@ -344,8 +344,9 @@ class CardService:
                 continue
             shared_tools = set.get("tools", [])
             shared_materials = set.get("materials", [])
+            shared_manuals = set.get("manuals", [])
             set_name = set.get("name", "")
-            self._merge_item_resources(item, shared_tools, shared_materials)
+            self._merge_item_resources(item, shared_tools, shared_materials, shared_manuals)
             item["set_name"] = set_name
             for other in all_items:
                 if is_cancelled_item(other):
@@ -368,15 +369,19 @@ class CardService:
                     if other.get("status") != "matched":
                         other["status"] = "matched"
                         other["db_id"] = item.get("db_id")
-                    self._merge_item_resources(other, shared_tools, shared_materials)
+                    self._merge_item_resources(other, shared_tools, shared_materials, shared_manuals)
                     other["set_name"] = set_name
                     if other in new_cards:
                         new_cards.remove(other)
                         matched.append(other)
 
     @staticmethod
-    def _merge_item_resources(item: dict, shared_tools: list, shared_materials: list) -> None:
-        """合并工卡自身工具/航材与工卡组共用工具/航材，组共用部分在前"""
+    def _merge_item_resources(item: dict, shared_tools: list, shared_materials: list,
+                              shared_manuals: list | None = None) -> None:
+        """合并工卡自身工具/航材/手册与工卡组共用部分，组共用部分在前。
+
+        手册按 URL 去重（同一手册卡与组都引用时只导一份）。
+        """
         existing_tools = item.get("tools", [])
         merged_tools = list(shared_tools)
         existing_names = {t.get("device_name", "") for t in merged_tools}
@@ -394,6 +399,16 @@ class CardService:
                 merged_mats.append(m)
                 existing_mat_names.add(m["material_name"])
         item["materials"] = merged_mats
+
+        if shared_manuals is not None:
+            merged_manuals = list(shared_manuals)
+            seen_urls = {m.get("url", "") for m in merged_manuals if m.get("url")}
+            for m in item.get("manuals") or []:
+                url = m.get("url", "")
+                if url and url not in seen_urls:
+                    merged_manuals.append(m)
+                    seen_urls.add(url)
+            item["manuals"] = merged_manuals
 
     def dedup_by_set(self, matched: list, new_cards: list,
                      cards_by_code: dict | None = None,

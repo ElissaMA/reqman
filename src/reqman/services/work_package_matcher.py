@@ -1,5 +1,6 @@
 """工作包工卡匹配服务 — 从 packages_bp 提取，供 generate_bp 复用"""
 
+import copy
 import logging
 import re
 import unicodedata
@@ -74,6 +75,9 @@ def match_work_package_items(all_items, store, service):
             # 三块（工具/航材/提醒）任一未确认 → 需人工补全
             tools = card.get("tools", [])
             materials = card.get("materials", [])
+            # 参考手册与工具/航材同源：匹配时一并快照，否则下游(参考手册导出)
+            # 从 matched 取数永远为空（2026-11 缺陷：ACM 卡填了地址却导不出）
+            manuals = card.get("manuals", [])
             tools_confirmed = card.get("tools_confirmed", False)
             materials_confirmed = card.get("materials_confirmed", False)
             reminder_confirmed = item["reminder_confirmed"]
@@ -85,6 +89,7 @@ def match_work_package_items(all_items, store, service):
                 item["task_name"] = card.get("task_name", "")
                 item["category"] = card.get("category", "")
                 item["task_type"] = card.get("task_type", "")
+                item["manuals"] = copy.deepcopy(manuals)
                 item["unconfirmed"] = True
                 new_cards.append(item)
             else:
@@ -95,6 +100,7 @@ def match_work_package_items(all_items, store, service):
                 item["task_type"] = card.get("task_type", item.get("task_type"))
                 item["tools"] = tools
                 item["materials"] = materials
+                item["manuals"] = copy.deepcopy(manuals)
                 matched.append(item)
         elif code and code in cancelled_by_code:
             # 数据库级作废：不参与匹配与输出，也不提示新增（作废页可恢复）
