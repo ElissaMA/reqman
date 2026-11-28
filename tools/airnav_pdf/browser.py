@@ -58,6 +58,178 @@ RESTORE_CAPTURE_JS = """() => {
   return 'restored';
 }"""
 
+# ---------- 资源内联（移植自 airnav_research/tools/airnav_fetch.py）----------
+# 打印捕获得到的是自包含 HTML，但其中 <img>/CSS/字体仍是**相对路径**；
+# 用 file:// 渲染 PDF 时这些路径指向不存在的本地文件，图片全部丢失。
+# 必须先把所有外部资源转成 data URI，PDF 才会与原网页一致。
+
+COLLECT_RUNTIME_IMAGES_JS = """() => {
+  const map = {};
+  for (const image of [...document.querySelectorAll('img')]) {
+    const src = image.getAttribute('src') || '';
+    if (!src || src.indexOf('data:') === 0) continue;
+    const cls = String(image.className || '').trim();
+    if (cls && !map[cls]) map[cls] = src;
+  }
+  return map;
+}"""
+
+INLINE_JS = """async (args) => {
+  const [overrideBase, runtimeImages] = args;
+  const rawHtml = String(window.__zcRaw || '');
+  const sniffMime = (bytes) => {
+    const b = bytes;
+    if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50) return 'image/png';
+    if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
+    if (b.length > 3 && b[0] === 0x47 && b[1] === 0x49) return 'image/gif';
+    if (b.length > 3 && b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp';
+    if (b.length > 3 && b[0] === 0x00 && b[1] === 0x01) return 'font/ttf';
+    if (b.length > 3 && b[0] === 0x4f && b[1] === 0x54) return 'font/otf';
+    if (b.length > 3 && b[0] === 0x77 && b[1] === 0x4f) return 'font/woff';
+    if (b.length > 3 && b[0] === 0x77 && b[1] === 0x32) return 'font/woff2';
+    let head = '';
+    try { head = new TextDecoder('utf-8', { fatal: false }).decode(b.slice(0, 2048)).toLowerCase(); } catch (e) { head = ''; }
+    if (head.indexOf('<svg') !== -1) return 'image/svg+xml';
+    if (head.indexOf('<!doctype html') !== -1 || head.indexOf('<html') !== -1) return 'text/html';
+    if (head.indexOf('{') !== -1 && head.indexOf('}') !== -1) return 'text/css';
+    return 'application/octet-stream';
+  };
+  const TRANSPARENT_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+  const baseEl = doc.querySelector('base');
+  const base = overrideBase || (baseEl ? baseEl.getAttribute('href') : location.href);
+  const absolute = (url) => { try { return new URL(url, base).href; } catch (e) { return url; } };
+  const isInline = (url) => /^(data:|blob:|about:|javascript:|mailto:|tel:|#)/i.test(url || '');
+  const cache = new Map();
+  const resources = [];
+  const toBase64 = (bytes) => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    return btoa(binary);
+  };
+  const load = async (url, required, asText, kind) => {
+    const key = url + (asText ? '#text' : '');
+    if (cache.has(key)) return cache.get(key);
+    const role = kind || 'decoration';
+    const record = { url, status: 0, required, ok: false, error: '', role };
+    let result = null;
+    try {
+      const response = await fetch(url, { credentials: 'include' });
+      record.status = response.status;
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      if (asText) { result = await response.text(); }
+      else {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        result = 'data:' + sniffMime(bytes) + ';base64,' + toBase64(bytes);
+      }
+      record.ok = true;
+    } catch (error) {
+      record.error = String(error).slice(0, 120);
+      if (role === 'decoration' && (record.status === 404 || record.status === 410)) {
+        record.required = false;
+        result = asText ? '' : TRANSPARENT_GIF;
+      } else { result = null; }
+    }
+    resources.push(record);
+    cache.set(key, result);
+    return result;
+  };
+  const processCss = async (cssText, cssUrl) => {
+    const resolveCss = (u) => { try { return new URL(u, cssUrl).href; } catch (e) { return u; } };
+    for (const item of [...cssText.matchAll(/@import\\\\s+(?:url\\\\(\\\\s*)?['"]?([^'")\\\\s]+)['"]?\\\\s*\\\\)?\\\\s*;/gi)]) {
+      const imported = await load(resolveCss(item[1]), true, true, 'decoration');
+      if (imported) cssText = cssText.split(item[0]).join(imported);
+    }
+    for (const item of [...cssText.matchAll(/url\\\\(\\\\s*(['"]?)([^'")]+)\\\\1\\\\s*\\\\)/gi)]) {
+      const raw = item[2].trim();
+      if (isInline(raw)) continue;
+      const dataUri = await load(resolveCss(raw), true, false, 'decoration');
+      if (dataUri) cssText = cssText.split(item[0]).join('url(' + dataUri + ')');
+    }
+    return cssText;
+  };
+  for (const link of [...doc.querySelectorAll('link[rel~="stylesheet" i][href]')]) {
+    const href = absolute(link.getAttribute('href'));
+    if (isInline(href)) continue;
+    const cssText = await load(href, true, true, 'decoration');
+    const style = doc.createElement('style');
+    style.textContent = cssText ? await processCss(cssText, href) : '';
+    link.parentNode.replaceChild(style, link);
+  }
+  for (const style of [...doc.querySelectorAll('style')]) style.textContent = await processCss(style.textContent || '', base);
+  for (const node of [...doc.querySelectorAll('[style]')]) {
+    const value = node.getAttribute('style') || '';
+    if (value.indexOf('url(') === -1) continue;
+    node.setAttribute('style', await processCss(value, base));
+  }
+  const rewriteSrcset = async (value) => {
+    const out = [];
+    for (const part of value.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const pieces = trimmed.split(/\\\\s+/);
+      const raw = pieces.shift();
+      if (isInline(raw)) { out.push(trimmed); continue; }
+      const dataUri = await load(absolute(raw), true, false, 'content');
+      out.push((dataUri || raw) + (pieces.length ? ' ' + pieces.join(' ') : ''));
+    }
+    return out.join(', ');
+  };
+  for (const node of [...doc.querySelectorAll('img, source, input[type="image"]')]) {
+    const cls = String(node.getAttribute('class') || '').trim();
+    let src = node.getAttribute('src');
+    if (!src && runtimeImages && cls && runtimeImages[cls]) src = runtimeImages[cls];
+    if (src && !isInline(src)) {
+      const dataUri = await load(absolute(src), true, false, 'content');
+      if (dataUri) node.setAttribute('src', dataUri);
+    }
+    const srcset = node.getAttribute('srcset');
+    if (srcset) node.setAttribute('srcset', await rewriteSrcset(srcset));
+  }
+  for (const script of [...doc.querySelectorAll('script[src]')]) {
+    const src = absolute(script.getAttribute('src'));
+    if (isInline(src)) continue;
+    const text = await load(src, false, true, 'decoration');
+    if (text) {
+      const inline = doc.createElement('script');
+      inline.textContent = text;
+      script.parentNode.replaceChild(inline, script);
+    }
+  }
+  const leftovers = new Set();
+  for (const script of [...doc.querySelectorAll('script:not([src])')]) {
+    for (const item of [...(script.textContent || '').matchAll(/['"]([^'"]*?(?:\\\\.png|\\\\.jpe?g|\\\\.gif|\\\\.svg|\\\\.css|\\\\.woff2?|\\\\.ttf|\\\\.otf))['"]/gi)]) {
+      if (!isInline(item[1])) leftovers.add(item[1]);
+    }
+  }
+  const assetMap = new Map();
+  for (const relative of leftovers) {
+    const dataUri = await load(absolute(relative), false, false, 'decoration');
+    if (dataUri) assetMap.set(relative, dataUri);
+  }
+  if (assetMap.size) {
+    for (const script of [...doc.querySelectorAll('script')]) {
+      let text = script.textContent || '';
+      let changed = false;
+      for (const [relative, dataUri] of assetMap) {
+        if (text.indexOf(relative) === -1) continue;
+        text = text.split(relative).join(dataUri);
+        changed = true;
+      }
+      if (changed) script.textContent = text;
+    }
+  }
+  return {
+    html: '<!DOCTYPE html>' + doc.documentElement.outerHTML,
+    failures: resources.filter((r) => !r.ok && r.required).map((r) => r.url),
+    stats: {
+      ok: resources.filter((r) => r.ok).length,
+      failed: resources.filter((r) => !r.ok).length,
+      images: doc.querySelectorAll('img[src^="data:"]').length,
+    },
+  };
+}"""
+
 CLICK_PRINT_JS = """() => {
   const visible = (b) => {
     const s = getComputedStyle(b);
@@ -247,7 +419,7 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
     raise SystemExit("适用性选择后页眉未显示机号，无法确认导出对象")
 
 
-def print_capture(page, attempts: int = 3) -> str:
+def print_capture(page, base_url: str = "", attempts: int = 3) -> str:
     """Print 捕获：安装钩子 → 点击 → 轮询免责声明 → 轮询捕获结果。失败重载重试一次。"""
     for attempt in range(attempts):
         page.evaluate(DISMISS_JS)
@@ -284,7 +456,7 @@ def print_capture(page, attempts: int = 3) -> str:
         page.evaluate(RESTORE_CAPTURE_JS)
         page.evaluate(DISMISS_JS)
         if raw:
-            return raw
+            return inline_resources(page, raw, base_url)
         if attempt < attempts - 1:
             page.reload()
             page.wait_for_load_state("domcontentloaded")
@@ -292,6 +464,31 @@ def print_capture(page, attempts: int = 3) -> str:
                 continue
             page.wait_for_timeout(1500)   # 给 Angular 渲染留出时间
     raise RuntimeError("PRINT_HTML_EMPTY")
+
+
+def inline_resources(page, raw_html: str, base_url: str = "") -> str:
+    """把捕获 HTML 中的外部资源全部转 data URI，返回自包含 HTML。
+
+    不做这一步，PDF 里所有图片/字体/样式都会缺失——捕获到的 src 是相对路径
+    （cssXsl/commonResources/images/…），用 file:// 渲染时找不到文件。
+
+    失败不阻断：装饰图降级为透明占位，正文图保留原值，调用方仍可出 PDF。
+    """
+    page.evaluate("(h) => { window.__zcRaw = h; }", raw_html)
+    try:
+        runtime_images = page.evaluate(COLLECT_RUNTIME_IMAGES_JS)
+    except Exception:  # noqa: BLE001 - 页面已跳走时降级为空映射
+        runtime_images = {}
+    try:
+        result = page.evaluate(INLINE_JS, [base_url, runtime_images or {}])
+    except Exception:  # noqa: BLE001 - 内联失败时退回原始 HTML，保证仍能出图外的内容
+        return raw_html
+    html = (result or {}).get("html") or raw_html
+    failures = (result or {}).get("failures") or []
+    if failures:
+        # 顶层打印一行，便于排查是哪张资源没取到
+        print(f"   [内联] {len(failures)} 个资源未获取，已降级", flush=True)
+    return html
 
 
 def inject_page_rule(html: str) -> str:

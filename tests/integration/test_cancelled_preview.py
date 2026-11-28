@@ -259,7 +259,7 @@ def test_revoked_card_excluded_from_reference_manuals(store):
     from reqman.services.manuals_service import collect_manuals
 
     pkg = _revoked_alongside_normal_package(store)
-    urls = [u for group in collect_manuals(store, pkg, "发动机") for u in group["urls"]]
+    urls = [m["url"] for group in collect_manuals(store, pkg, "发动机") for m in group["manuals"]]
     assert any("itemId=OK" in u for u in urls)          # 正常卡手册保留
     assert not any("itemId=CX" in u for u in urls)      # 撤销卡手册剔除
 

@@ -48,12 +48,17 @@ def collect_all(store, package: dict) -> dict[str, list[dict]]:
         category = set_category.get(set_id, "")
         if category not in buckets:
             continue
-        deduped = _dedupe(urls)
-        if deduped:
-            buckets[category].append(
-                {"name": set_names.get(set_id, f"工卡组{set_id}"), "kind": "set", "urls": deduped})
+        entries = _entries(urls)
+        if entries:
+            # 工卡组文件夹用组名
+            buckets[category].append({
+                "name": set_names.get(set_id, f"工卡组{set_id}"),
+                "kind": "set",
+                "manuals": entries,
+            })
 
-    # 独立工卡：按各自 category 归类，同号去重保留首条
+    # 独立工卡：按各自 category 归类，同号去重保留首条。
+    # name 优先用中文 task_name（本地工具直接用它做文件夹名），无则回退工卡号。
     seen_codes: set[str] = set()
     for item in card_items:
         code = str(item.get("task_code", "")).strip()
@@ -61,9 +66,14 @@ def collect_all(store, package: dict) -> dict[str, list[dict]]:
         if not code or code in seen_codes or category not in buckets:
             continue
         seen_codes.add(code)
-        urls = _dedupe(item.get("manuals") or [])
-        if urls:
-            buckets[category].append({"name": code, "kind": "card", "urls": urls})
+        entries = _entries(item.get("manuals") or [])
+        if entries:
+            buckets[category].append({
+                "name": str(item.get("task_name") or code).strip(),
+                "task_code": code,
+                "kind": "card",
+                "manuals": entries,
+            })
 
     return buckets
 
@@ -71,6 +81,21 @@ def collect_all(store, package: dict) -> dict[str, list[dict]]:
 def collect_manuals(store, package: dict, category: str) -> list[dict]:
     """收集某专业下的手册清单，返回 [{name, kind, urls}]。"""
     return collect_all(store, package).get(category, [])
+
+
+def _entries(manuals: list) -> list[dict]:
+    """URL 去重保序，保留 label 供本地工具用作 PDF 文件名。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for manual in manuals:
+        if not isinstance(manual, dict):
+            continue
+        url = str(manual.get("url") or "").strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        out.append({"url": url, "label": str(manual.get("label") or "").strip()})
+    return out
 
 
 def _dedupe(manuals: list) -> list[str]:
@@ -85,5 +110,5 @@ def _dedupe(manuals: list) -> list[str]:
 
 def summary(store, package: dict) -> dict:
     """按专业统计手册数，供预览页下拉。单次遍历。"""
-    return {category: sum(len(g["urls"]) for g in groups)
+    return {category: sum(len(g["manuals"]) for g in groups)
             for category, groups in collect_all(store, package).items()}

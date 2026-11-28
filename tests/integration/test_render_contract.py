@@ -476,7 +476,7 @@ class TestPreviewManualsEndToEnd:
                               query_string={"package_id": pid, "category": "机体"},
                               headers=AJAX)
         assert worklist.status_code == 200
-        urls = [u for g in worklist.get_json()["data"]["groups"] for u in g["urls"]]
+        urls = [m["url"] for g in worklist.get_json()["data"]["groups"] for m in g["manuals"]]
         assert len(urls) == 2
 
     def test_preview_html_has_export_dropdown(self, client, store):

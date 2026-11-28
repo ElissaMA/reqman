@@ -79,7 +79,7 @@ class TestManualsAggregation:
         assert len(groups) == 1
         assert groups[0]["kind"] == "set" and groups[0]["name"] == "发动机组"
         # 组手册 + 成员卡手册合并去重
-        assert set(groups[0]["urls"]) == {"http://x/airnavx/a", "http://x/airnavx/b"}
+        assert {m["url"] for m in groups[0]["manuals"]} == {"http://x/airnavx/a", "http://x/airnavx/b"}
 
     def test_standalone_card_is_own_group(self, tmp_path):
         from reqman.services.manuals_service import collect_manuals
@@ -89,7 +89,9 @@ class TestManualsAggregation:
         pkg = {"matched": [{"task_code": "B-1", "category": "机体",
                             "manuals": [{"url": "http://x/airnavx/c", "label": ""}]}]}
         groups = collect_manuals(store, pkg, "机体")
-        assert groups == [{"name": "B-1", "kind": "card", "urls": ["http://x/airnavx/c"]}]
+        assert len(groups) == 1
+        assert groups[0]["kind"] == "card"
+        assert [m["url"] for m in groups[0]["manuals"]] == ["http://x/airnavx/c"]
 
     def test_empty_category(self, tmp_path):
         from reqman.services.manuals_service import collect_manuals, summary
@@ -183,7 +185,7 @@ class TestAirnavBaseConfig:
 
         def fake_export(worklist, out_dir, headed=False, airnav_base=""):
             seen["base"] = airnav_base
-            return 0, 0, []
+            return 0, 0, [], []
 
         monkeypatch.setattr(tool, "fetch_worklist", lambda *a: {
             "package": "p", "reg": "B-1", "msn": "1", "fsn": "2",
@@ -329,10 +331,10 @@ class TestManualPageCompatibility:
         assert src.index("read_header") < src.index("listbox"), "预检必须在操作下拉之前"
 
 
-class TestOutputSingleZip:
-    """产物只留 ZIP：不生成重复的文件夹。"""
+class TestOutputFolderOnly:
+    """产物直接输出文件夹，不打包 ZIP（2026-11 按用户要求调整）。"""
 
-    def test_export_writes_only_zip(self):
+    def test_main_writes_folder_not_zip(self):
         import sys
 
         sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
@@ -341,19 +343,140 @@ class TestOutputSingleZip:
         import main as tool
 
         src = inspect.getsource(tool.main)
-        assert "mkdtemp" in src, "应在临时目录暂存 PDF，避免桌面留文件夹"
-        assert "shutil.rmtree" in src, "临时目录必须清理"
-        assert "_unique_file" in src, "ZIP 重名时应加时间后缀而非建目录"
+        assert "make_zip" not in src, "不应再打包 ZIP"
+        assert "_unique_dir" in src, "应创建带时间后缀的目录避免覆盖"
+        assert "mkdtemp" not in src, "不再需要暂存目录"
 
-    def test_zip_paths_are_relative_to_staging(self):
-        """压缩包内从专业目录开始，不带暂存目录名。"""
+    def test_zip_helper_removed(self):
         import sys
 
         sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
-        import inspect
-
         import main as tool
 
-        src = inspect.getsource(tool.make_zip)
-        assert "relative_to(out_dir)" in src
-        assert "relative_to(out_dir.parent)" not in src
+        assert not hasattr(tool, "make_zip")
+        assert not hasattr(tool, "pdf_name_from_url"), "已由 pdf_stem（用备注命名）替代"
+
+
+class TestInlineResources:
+    """打印捕获必须内联全部外部资源，否则 PDF 里图片全丢（2026-11 实测）。"""
+
+    @staticmethod
+    def _mod():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        return mod
+
+    def test_inline_js_handles_all_resource_kinds(self):
+        """内联需覆盖 img/CSS/@import/字体/srcset/script，缺一即内容不全。"""
+        js = self._mod().INLINE_JS
+        for token in ("img, source, input[type=\"image\"]", "link[rel~=\"stylesheet\" i]",
+                      "@import", "url(", "srcset", "script[src]"):
+            assert token in js, f"INLINE_JS 未处理 {token}"
+
+    def test_inline_js_embeds_as_data_uri(self):
+        js = self._mod().INLINE_JS
+        assert "data:" in js and "base64" in js
+        assert "sniffMime" in js, "需按字节头嗅探 MIME，否则图片类型错"
+
+    def test_print_capture_calls_inline(self):
+        import inspect
+
+        src = inspect.getsource(self._mod().print_capture)
+        assert "inline_resources" in src, "捕获后未执行内联"
+        assert "base_url" in src, "内联需 base_url 解析相对路径"
+
+    def test_inline_failure_does_not_break_export(self):
+        """内联异常时退回原始 HTML，保证仍能出 PDF（内容可能缺图但不失败）。"""
+        import inspect
+
+        src = inspect.getsource(self._mod().inline_resources)
+        assert "except Exception" in src
+        assert "return raw_html" in src
+
+
+class TestOutputNaming:
+    """文件夹用中文标题、PDF 用参考手册备注。"""
+
+    @staticmethod
+    def _mod():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        return tool
+
+    def test_pdf_stem_prefers_label(self):
+        tool = self._mod()
+        assert tool.pdf_stem("旁通管拆", "http://x/toc?itemId=EN123456", 1) == "旁通管拆"
+
+    def test_pdf_stem_falls_back_to_chapter(self):
+        tool = self._mod()
+        url = "http://x/toc?itemId=CSC_EN21522300000200"
+        got = tool.pdf_stem("", url, 1)
+        assert got == "manual_01" or "-" in got, f"兜底命名异常：{got}"
+
+    def test_pdf_stem_sanitizes_illegal_chars(self):
+        tool = self._mod()
+        assert "/" not in tool.pdf_stem("旁通/管:拆", "http://x", 1)
+
+    def test_unique_pdf_dedupes_same_name(self, tmp_path):
+        tool = self._mod()
+        first = tool._unique_pdf(tmp_path, "同名")
+        first.write_text("x", encoding="utf-8")
+        second = tool._unique_pdf(tmp_path, "同名")
+        assert second.name == "同名_2.pdf"
+
+    def test_unique_dir_adds_time_suffix(self, tmp_path):
+        tool = self._mod()
+        base = tmp_path / "定检参考手册（B-302S 32A 机体）2026-11-28"
+        base.mkdir()
+        other = tool._unique_dir(base)
+        assert other != base and not other.exists()
+
+
+class TestRunSummary:
+    """结束时显示手册数量、总用时、平均用时。"""
+
+    @staticmethod
+    def _mod():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        return tool
+
+    def test_duration_formatting(self):
+        tool = self._mod()
+        assert tool._fmt_duration(45) == "45 秒"
+        assert tool._fmt_duration(65) == "1 分 5 秒"
+        assert tool._fmt_duration(120) == "2 分"
+        assert tool._fmt_duration(3700).startswith("1 小时")
+
+    def test_summary_prints_counts_and_times(self):
+        import inspect
+
+        src = inspect.getsource(self._mod().main)
+        for token in ("手册数量", "总用时", "平均用时"):
+            assert token in src, f"缺少统计输出：{token}"
+
+
+class TestToolkitWindowKeepsOpen:
+    """配置包窗口不自动关闭，需手动按键退出。"""
+
+    def test_start_manuals_bat_uses_pause(self):
+        import io
+        import sys
+        import zipfile
+
+        sys.path.insert(0, str(ROOT / "src"))
+        from reqman.services.toolkit_package import build_toolkit
+
+        zf = zipfile.ZipFile(io.BytesIO(build_toolkit("http://x")))
+        bat = zf.read("start_manuals.bat").decode("utf-8")
+        assert "pause >nul" in bat, "窗口应停留等待手动关闭"
+        assert "timeout /t" not in bat, "不应再自动关闭"

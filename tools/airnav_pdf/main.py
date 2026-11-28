@@ -15,7 +15,6 @@ import shutil
 import sys
 import tempfile
 import time
-import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -90,15 +89,43 @@ def safe_segment(text: str, limit: int = 60) -> str:
     return (cleaned or "未命名")[:limit]
 
 
-def _unique_file(path: Path) -> Path:
-    """同日重复导出不覆盖既有文件：已存在则加时间后缀。"""
+def _unique_dir(path: Path) -> Path:
+    """同日重复导出不覆盖：已存在则加时间后缀（日期后接时分秒）。"""
     if not path.exists():
         return path
-    return path.with_name(f"{path.stem}_{time.strftime('%H%M%S')}{path.suffix}")
+    return path.with_name(f"{path.name}_{time.strftime('%H%M%S')}")
 
 
-def pdf_name_from_url(url: str, index: int) -> str:
-    """从 AirNavX URL 提取章节号作文件名，取不到则用序号。"""
+def _unique_pdf(directory: Path, stem: str) -> Path:
+    """同目录同名 PDF 去重：加 _2、_3 后缀。"""
+    candidate = directory / f"{stem}.pdf"
+    if not candidate.exists():
+        return candidate
+    index = 2
+    while True:
+        candidate = directory / f"{stem}_{index}.pdf"
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def _fmt_duration(seconds: float) -> str:
+    """时长人类可读：65s → "1 分 5 秒"。"""
+    total = round(max(seconds, 0))
+    if total < 60:
+        return f"{total} 秒"
+    minutes, secs = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes} 分 {secs} 秒" if secs else f"{minutes} 分"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} 小时 {minutes} 分"
+
+
+def pdf_stem(label: str, url: str, index: int) -> str:
+    """PDF 文件名：优先参考手册备注(label) → URL 章节号 → 序号。"""
+    name = safe_segment(label or "", limit=80)
+    if name and name != "未命名":
+        return name
     import re
 
     item = ""
@@ -107,7 +134,7 @@ def pdf_name_from_url(url: str, index: int) -> str:
             item = seg.split("=", 1)[1]
             break
     match = re.search(r"(\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Z]\d*)", item)
-    return f"{match.group(1)}.pdf" if match else f"manual_{index:02d}.pdf"
+    return match.group(1) if match else f"manual_{index:02d}"
 
 
 def get_access_code() -> str:
@@ -144,8 +171,8 @@ def get_access_code() -> str:
 
 
 def export_category(worklist: dict, out_dir: Path, headed: bool = False,
-                    airnav_base: str = "") -> tuple[int, int, list[str]]:
-    """逐 URL 导出 PDF，返回 (成功数, 失败数, 失败明细)。
+                    airnav_base: str = "") -> tuple[int, int, list[str], list[float]]:
+    """逐 URL 导出 PDF，返回 (成功数, 失败数, 失败明细, 各份耗时秒)。
 
     airnav_base 为 AirNavX 站点根地址（由服务器下发或命令行指定）；
     登录必须走该入口拿会话 Cookie —— 直接打开文档 URL 同样会被 Access code 拦截。
@@ -169,59 +196,55 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
             auto_login(page, airnav_base, code)
             print(f">> 登录完成，目标飞机 {reg}（MSN {msn} / FSN {fsn}）", flush=True)
 
-            total = sum(len(g["urls"]) for g in worklist["groups"])
+            groups = worklist["groups"]
+            total = sum(len(g.get("manuals") or g.get("urls") or []) for g in groups)
             done = 0
-            for group in worklist["groups"]:
-                group_dir = out_dir / safe_segment(group["name"])
+            timings: list[float] = []
+            for group in groups:
+                # 文件夹名：独立工卡用中文 task_name，工卡组用组名
+                group_dir = out_dir / safe_segment(group.get("name") or "未命名", limit=80)
                 group_dir.mkdir(parents=True, exist_ok=True)
-                for index, raw_url in enumerate(group["urls"], 1):
+                entries = group.get("manuals") or [{"url": u, "label": ""} for u in group.get("urls") or []]
+                for index, entry in enumerate(entries, 1):
+                    raw_url = entry.get("url") if isinstance(entry, dict) else str(entry)
+                    label_text = entry.get("label", "") if isinstance(entry, dict) else ""
                     done += 1
-                    label = f"[{done}/{total}] {group['name']} #{index}"
+                    tag = f"[{done}/{total}] {group.get('name', '')} #{index}"
                     if not is_airnav_url(raw_url):
                         failed += 1
-                        errors.append(f"{label}：非 AirNavX 地址")
-                        print(f"   {label} 跳过：非 AirNavX 地址", flush=True)
+                        errors.append(f"{tag}：非 AirNavX 地址")
+                        print(f"   {tag} 跳过：非 AirNavX 地址", flush=True)
                         continue
                     url = clean_url(raw_url)
+                    t_one = time.monotonic()
                     try:
                         page.goto(url, wait_until="domcontentloaded")
                         if not wait_task_ready(page):
                             raise RuntimeError("页面未就绪")
                         select_aircraft(page, msn, reg, fsn)
-                        html = print_capture(page)
-                        target = group_dir / pdf_name_from_url(raw_url, index)
+                        html = print_capture(page, airnav_base + "/")
+                        target = _unique_pdf(group_dir, pdf_stem(label_text, raw_url, index))
                         size = render_pdf(html, target, scratch)
                         success += 1
-                        print(f"   {label} -> {target.name} ({size // 1024} KB)", flush=True)
+                        timings.append(time.monotonic() - t_one)
+                        print(f"   {tag} -> {target.name} ({size // 1024} KB) "
+                              f"{timings[-1]:.0f}s", flush=True)
                     except SystemExit as exc:
                         # 适用性校验失败、凭据缺失等致命错误：立即中止，
                         # 不能当成单页失败继续（否则每页都会失败且用户看不到根因）
-                        errors.append(f"{label}：{exc}")
-                        print(f"   {label} 致命错误，中止导出：{exc}", flush=True)
+                        errors.append(f"{tag}：{exc}")
+                        print(f"   {tag} 致命错误，中止导出：{exc}", flush=True)
                         raise
                     except (RuntimeError, OSError) as exc:
                         failed += 1
-                        errors.append(f"{label}：{exc}")
-                        print(f"   {label} 失败：{exc}", flush=True)
+                        errors.append(f"{tag}：{exc}")
+                        print(f"   {tag} 失败：{exc}", flush=True)
         finally:
             context.close()
             browser.close()
             shutil.rmtree(scratch, ignore_errors=True)
 
-    return success, failed, errors
-
-
-def make_zip(out_dir: Path, zip_path: Path) -> int:
-    """把暂存目录打包为 ZIP，返回文件数。
-
-    压缩包内直接从专业目录开始（如 `机体/<工卡>/xxx.pdf`），
-    不带暂存目录名——用户解压即见有意义的结构。
-    """
-    files = [p for p in out_dir.rglob("*") if p.is_file()]
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path in files:
-            zf.write(path, path.relative_to(out_dir))
-    return len(files)
+    return success, failed, errors, timings
 
 
 def parse_protocol_url(raw: str) -> dict:
@@ -271,43 +294,52 @@ def main() -> int:
     stem = f"定检参考手册（{reg} {worklist.get('package', '')} {category}）{stamp}"
     out_root = Path(args.out).expanduser() if args.out else DEFAULT_OUTPUT_ROOT
     out_root.mkdir(parents=True, exist_ok=True)
-    zip_path = _unique_file(out_root / f"{stem}.zip")
+    # 直接输出文件夹（不打包 ZIP）：同名已存在则加时间后缀，不覆盖旧结果
+    out_dir = _unique_dir(out_root / stem)
+    total = sum(len(g.get("manuals") or g.get("urls") or []) for g in worklist["groups"])
 
     print("=" * 60)
     print(f"  工作包 : {worklist.get('package', '')}")
     print(f"  专业   : {category}")
     print(f"  飞机   : {worklist.get('reg')}（MSN {worklist.get('msn')} / FSN {worklist.get('fsn')}）")
     print(f"  AirNavX: {airnav_base}")
-    print(f"  分组   : {len(worklist['groups'])} 个，共 {sum(len(g['urls']) for g in worklist['groups'])} 个手册")
-    print(f"  输出   : {zip_path.name}")
+    print(f"  分组   : {len(worklist['groups'])} 个，共 {total} 个手册")
+    print(f"  输出   : {out_dir.name}")
     print("=" * 60)
 
-    # 在临时目录中暂存 PDF，完成后只产出 ZIP —— 桌面不留重复的文件夹
-    staging = Path(tempfile.mkdtemp(prefix="reqman_manuals_"))
-    try:
-        success, failed, errors = export_category(worklist, staging, headed=args.headed,
-                                                  airnav_base=airnav_base)
-        if not success:
-            print(f"\n>> 全部失败（{failed} 个），未生成压缩包")
-            for line in errors:
-                print(f"   - {line}")
-            return 1
+    started = time.monotonic()
+    success, failed, errors, _timings = export_category(
+        worklist, out_dir, headed=args.headed, airnav_base=airnav_base)
+    elapsed = time.monotonic() - started
 
-        count = make_zip(staging, zip_path)
-        print(f"\n>> 完成：成功 {success}，失败 {failed}；已打包 {count} 份手册")
-        print(f">> 输出文件：{zip_path}")
-        if errors:
-            print("\n>> 以下手册未能导出：")
-            for line in errors:
-                print(f"   - {line}")
+    print()
+    print("=" * 60)
+    if success:
+        print(f">> 完成：成功 {success}，失败 {failed}")
+        print(f">> 输出目录：{out_dir}")
+    else:
+        print(f">> 全部失败（{failed} 个），未生成任何手册")
+
+    # 统计：数量 / 总用时 / 平均用时（平均按成功份数，失败不计入以免拉偏）
+    print(f">> 手册数量：{success} 份")
+    print(f">> 总用时：{_fmt_duration(elapsed)}")
+    if success:
+        print(f">> 平均用时：{_fmt_duration(elapsed / success)}/份")
+    print("=" * 60)
+
+    if errors:
+        print("\n>> 以下手册未能导出：")
+        for line in errors:
+            print(f"   - {line}")
+
+    if success:
         try:
-            os.startfile(str(out_root))
+            os.startfile(str(out_dir))
         except (AttributeError, OSError):
-            print(f">> 请手动打开输出目录：{out_root}")
+            print(f">> 请手动打开输出目录：{out_dir}")
         # 部分成功仍视为完成（退出码 0），失败明细已列出，避免 BAT 误报「未完成」
         return 0
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
+    return 1
 
 
 if __name__ == "__main__":

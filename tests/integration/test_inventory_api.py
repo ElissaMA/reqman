@@ -725,7 +725,7 @@ class TestManualsEndpoints:
         data = resp.get_json()["data"]
         assert data["airnav_base"] == config.AIRNAV_BASE_URL
         assert data["category"] == "发动机"
-        assert data["groups"] and data["groups"][0]["urls"]
+        assert data["groups"] and data["groups"][0]["manuals"]
 
     def test_worklist_rejects_unknown_category(self, client, store):
         pid, _ = self._matched_package(store)
