@@ -480,3 +480,83 @@ class TestToolkitWindowKeepsOpen:
         bat = zf.read("start_manuals.bat").decode("utf-8")
         assert "pause >nul" in bat, "窗口应停留等待手动关闭"
         assert "timeout /t" not in bat, "不应再自动关闭"
+
+
+class TestBatchScriptsAsciiOnly:
+    """BAT 必须只含 ASCII（2026-11 实测：中文 Windows 下会报命令不识别）。
+
+    根因：服务器以 UTF-8 无 BOM 写出，chcp 65001 在脚本开始后才生效，
+    cmd 解析 `if ... echo [中文]` 时按 936 解码错位，残片被当成命令执行，
+    典型报错：'出未完成]' is not recognized as an internal or external command。
+    纯 ASCII 在 936/65001/437 三种代码页下实测均正常。
+    """
+
+    @staticmethod
+    def _bats() -> dict[str, str]:
+        import io
+        import sys
+        import zipfile
+
+        sys.path.insert(0, str(ROOT / "src"))
+        from reqman.services.toolkit_package import build_toolkit
+
+        zf = zipfile.ZipFile(io.BytesIO(build_toolkit("http://x")))
+        return {
+            name: zf.read(name).decode("utf-8")
+            for name in zf.namelist()
+            if name.endswith(".bat")
+        }
+
+    def test_no_non_ascii_in_bats(self):
+        for name, text in self._bats().items():
+            bad = [(i + 1, line.strip()) for i, line in enumerate(text.splitlines())
+                   if any(ord(ch) > 127 for ch in line)]
+            assert not bad, f"{name} 含非 ASCII（GBK 下会解析错位）：{bad[:3]}"
+
+    def test_no_chinese_in_echo_lines(self):
+        """echo 行尤其危险：错位残片会被 cmd 当命令执行。"""
+        for name, text in self._bats().items():
+            for i, line in enumerate(text.splitlines(), 1):
+                lowered = line.strip().lower()
+                if lowered.startswith(("echo", "if")) and "rem" not in lowered:
+                    assert all(ord(ch) < 128 for ch in line), \
+                        f"{name}:{i} echo/if 行含非 ASCII"
+
+    def test_start_manuals_has_error_notice(self):
+        """失败分支要有可见提示（英文），不能静默退出。"""
+        bat = self._bats()["start_manuals.bat"]
+        assert "[NOTICE]" in bat or "[ERROR]" in bat
+
+
+class TestPrintRetryStrategy:
+    """打印重试策略：首次失败必须 reload（坏页面上重试无效）。"""
+
+    @staticmethod
+    def _src():
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        return inspect.getsource(mod.print_capture)
+
+    def test_reloads_after_failure(self):
+        src = self._src()
+        assert "page.reload()" in src, "失败后必须 reload，否则在坏页面上空转"
+        assert "full_msn" in src, "reload 后需重新选机以保持适用性"
+
+    def test_first_attempt_short_window(self):
+        """首次等待窗口要短，避免白等 20s。"""
+        src = self._src()
+        assert "4 if attempt == 0" in src, "首次应快速失败并 reload"
+
+    def test_passes_full_msn_to_reselect(self):
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        src = inspect.getsource(tool.export_category)
+        assert "full_msn=" in src, "批量导出需把机号传给重试逻辑"

@@ -222,7 +222,8 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
                         if not wait_task_ready(page):
                             raise RuntimeError("页面未就绪")
                         select_aircraft(page, msn, reg, fsn)
-                        html = print_capture(page, airnav_base + "/")
+                        html = print_capture(page, airnav_base + "/",
+                                             full_msn=(msn, reg, fsn))
                         target = _unique_pdf(group_dir, pdf_stem(label_text, raw_url, index))
                         size = render_pdf(html, target, scratch)
                         success += 1

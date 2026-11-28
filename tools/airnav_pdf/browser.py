@@ -261,6 +261,9 @@ HAS_PRINT_JS = """() => {
 
 HAS_DISCLAIMER_JS = """() => !!document.querySelector('md-dialog.disclaimer-print-dialog button')"""
 
+# 弹窗是否已关闭：点击 PRINT 后弹窗消失即代表打印已触发（比「按钮存在」可靠）
+DIALOG_GONE_JS = """() => !document.querySelector('md-dialog.disclaimer-print-dialog button')"""
+
 CLICK_DISCLAIMER_JS = """() => {
   // 免责声明弹窗只有一个 PRINT 按钮，但对话框内可能还有隐藏/其他按钮：
   // `return false` 必须放在循环外，否则第一个不匹配的按钮就会中断整个查找。
@@ -377,12 +380,12 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
 
     expected = f"{msn} {reg} - {fsn}"
     page.get_by_role("listbox", name="MSN - TN - FSN").click()
-    page.wait_for_timeout(1200)
+    page.wait_for_timeout(600)
     page.get_by_role("searchbox", name="Start typing to filter the list...").fill(reg)
 
     picked = None
     for _ in range(attempts):
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(150)
         picked = page.evaluate(
             """(expected) => {
               for (const opt of document.querySelectorAll('[role="option"], li[role="option"], .option, md-option')) {
@@ -410,7 +413,7 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
     page.keyboard.press("Escape")
 
     for _ in range(attempts):
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(150)
         header = read_header(page)
         if header:
             if header != (msn, reg, fsn):
@@ -419,8 +422,14 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
     raise SystemExit("适用性选择后页眉未显示机号，无法确认导出对象")
 
 
-def print_capture(page, base_url: str = "", attempts: int = 3) -> str:
-    """Print 捕获：安装钩子 → 点击 → 轮询免责声明 → 轮询捕获结果。失败重载重试一次。"""
+def print_capture(page, base_url: str = "", attempts: int = 2,
+                  full_msn: tuple[str, str, str] | None = None) -> str:
+    """Print 捕获：安装钩子 → 点击 → 轮询免责声明 → 轮询捕获结果。
+
+    实测：首次点 Print 无响应后页面进入坏状态，不 reload 再点也失败；
+    reload 后一次即成功（约 0.8s）。故失败立即 reload，并把 full_msn
+    传进来以便 reload 后重新选机、保持适用性。
+    """
     for attempt in range(attempts):
         page.evaluate(DISMISS_JS)
         page.evaluate(INSTALL_CAPTURE_JS)
@@ -440,29 +449,32 @@ def print_capture(page, base_url: str = "", attempts: int = 3) -> str:
                 wait_task_ready(page)
                 continue
             raise RuntimeError("PRINT_BUTTON_NOT_FOUND")
-        # 单循环同时处理「免责声明点击」与「捕获结果轮询」：
-        # 拆成两个串行循环时，点击后到开始轮询之间存在时序间隙，
-        # 实测会导致同名页面约 50% 概率捕获为空（PRINT_HTML_EMPTY）。
-        deadline = time.monotonic() + 20
+        # 单循环同时处理「免责声明点击」与「捕获结果轮询」。
+        # 实测：选机后**首次**点 Print 常无反应（弹窗都不出现），第二次 1 秒内即捕获。
+        # 因此首次等待窗口设短（4s），无响应就立刻重试，而不是傻等 20s。
+        deadline = time.monotonic() + (4 if attempt == 0 else 20)
         raw = ""
-        disclaimer_clicked = False
         while time.monotonic() < deadline:
-            page.wait_for_timeout(300)
-            if not disclaimer_clicked and page.evaluate(HAS_DISCLAIMER_JS):
-                disclaimer_clicked = bool(page.evaluate(CLICK_DISCLAIMER_JS))
             raw = page.evaluate(READ_CAPTURE_JS)
             if raw:
                 break
+            if page.evaluate(HAS_DISCLAIMER_JS):
+                page.evaluate(CLICK_DISCLAIMER_JS)
+            page.wait_for_timeout(150)
         page.evaluate(RESTORE_CAPTURE_JS)
         page.evaluate(DISMISS_JS)
         if raw:
             return inline_resources(page, raw, base_url)
+        # 实测：首次点 Print 无响应后，页面进入坏状态——不 reload 再点多少次都失败；
+        # reload 后一次即成功（0.8s）。故失败立即 reload 重来，别在坏页面上空转。
         if attempt < attempts - 1:
             page.reload()
             page.wait_for_load_state("domcontentloaded")
             if not wait_task_ready(page):
                 continue
-            page.wait_for_timeout(1500)   # 给 Angular 渲染留出时间
+            page.wait_for_timeout(800)    # 给 Angular 渲染留出时间
+            if full_msn:
+                select_aircraft(page, *full_msn)
     raise RuntimeError("PRINT_HTML_EMPTY")
 
 
