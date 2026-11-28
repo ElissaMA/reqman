@@ -498,3 +498,79 @@ class TestPreviewManualsEndToEnd:
         assert 'id="manualExportBtn"' in html
         assert 'id="manualCategoryMenu"' in html
         assert "/generate/manuals-summary" in html
+
+
+class TestPreviewWorkNameUsesSetName:
+    """预览页「工作名称」列：工卡组优先显示组名（2026-11 备用区缺陷）。
+
+    缺陷：工具区/航材区已做 `set_name or task_name` 回退，备用区只写 task_name，
+    导致同一工卡组的多个子卡在备用区被显示成互不相同的子卡名
+    （如「…（9DA3）」与「…（9DA9）」），看不出同属一组。
+    """
+
+    SET = "功能检查皮托管加热器的绝缘电阻"
+
+    def _make_package(self, client, store):
+        """构造一个工卡组，其子卡带不同 task_name、共用同一 set_name。"""
+        import uuid
+
+        suffix = uuid.uuid4().hex[:6]
+        set_code = f"SET-{suffix}"
+        svc = client.application.extensions["card_service"]
+        codes = [f"{set_code}-A", f"{set_code}-B"]
+        tails = ["9DA3", "9DA9"]
+        for code, tail in zip(codes, tails, strict=True):
+            svc.add_card(code, f"{self.SET}（{tail}）", "机体")
+        # 工卡组：带「检查有问题领用」航材 → 进入备用区
+        svc.add_card_set(
+            name=self.SET, description="", category="机体", card_codes=codes,
+            materials=[{
+                "material_name": "GASKET",
+                "part_number": "PN-GASKET",
+                "quantity": "1",
+                "usage_type": "检查有问题领用",
+            }],
+            tools_confirmed=True, materials_confirmed=True,
+            reminder_confirmed=True, reminder_type="一般提醒",
+        )
+
+        pkg = store.save_work_package({
+            "reg": "B-302S", "description": "32A备用区", "date": "2026-11-26",
+            "aircraft_info": {"reg": "B-302S", "description": "32A备用区"},
+            "all_items": [
+                {"task_code": code, "task_name": f"{self.SET}（{tail}）",
+                 "category": "机体", "task_type": "RST", "source": "例行"}
+                for code, tail in zip(codes, tails, strict=True)
+            ],
+        })
+        pid = pkg["package_id"]
+        assert client.post(f"/packages/{pid}/rematch", headers=AJAX).status_code == 200
+        return pid
+
+    def test_spare_shows_group_name(self, client, store):
+        pid = self._make_package(client, store)
+        html = client.get("/generate", query_string={"package_id": pid}).get_data(as_text=True)
+        idx = html.find("备用工具航材")
+        assert idx > 0, "预览页缺少备用区"
+        spare = html[idx:]
+        assert self.SET in spare, "备用区未显示工卡组名"
+
+    def test_spare_does_not_leak_child_suffix(self, client, store):
+        """子卡后缀只应出现在 getattr(task_name) 场景，不应作为工作名称显示。"""
+        pid = self._make_package(client, store)
+        html = client.get("/generate", query_string={"package_id": pid}).get_data(as_text=True)
+        spare = html[html.find("备用工具航材"):]
+        for tail in ("（9DA3）", "（9DA9）"):
+            assert tail not in spare, f"备用区仍显示子卡名 {tail}"
+
+    def test_three_regions_share_macro(self):
+        """工具区/航材区/备用区必须共用同一命名宏，防止再次漂移。"""
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        html = (root / "src/reqman/templates/generate/form.html").read_text(encoding="utf-8")
+        assert "macro work_name" in html, "缺少统一命名宏"
+        for var in ("t", "m", "s"):
+            assert f"{{{{ work_name({var}) }}}}" in html, f"{var} 未使用 work_name 宏"
+        # 不得再出现裸 task_name 作为工作名称列
+        assert "s.task_name or ''" not in html, "备用区仍用裸 task_name"
