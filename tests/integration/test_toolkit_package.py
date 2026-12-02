@@ -162,10 +162,32 @@ class TestToolkitShipsAccessCode:
         return zipfile.ZipFile(io.BytesIO(build_toolkit("http://127.0.0.1:5001")))
 
     def test_package_contains_access_code_at_root(self):
+        """有凭据时须打进包根（而非子目录或散落多处）。
+
+        .access_code 被 gitignore 忽略、不进仓库，CI 检出后本就没有该文件；
+        无凭据时打包不写该文件是**预期的降级行为**（本地工具回退候选路径查找），
+        因此这里 skip 而不是失败。
+        """
+        if not (ROOT / ".access_code").is_file():
+            pytest.skip("本环境无 .access_code（CI 不携带凭据，属预期降级）")
         zf = self._zip()
-        assert ".access_code" in zf.namelist(), "配置包未内置凭据，用户需手工新建"
+        assert ".access_code" in zf.namelist(), "有凭据却未打进包"
         # 必须是包根，不是子目录
         assert zf.namelist().count(".access_code") == 1
+
+    def test_no_blank_access_code_written(self, monkeypatch, tmp_path):
+        """无凭据时不得写出空的 .access_code（空文件会让本地工具误判已配置）。"""
+        import io
+        import sys
+        import zipfile
+
+        sys.path.insert(0, str(ROOT / "src"))
+        from reqman.services import toolkit_package
+
+        monkeypatch.delenv("AIRNAV_ACCESS_CODE", raising=False)
+        monkeypatch.setattr(toolkit_package, "_resolve_access_code", lambda: "")
+        zf = zipfile.ZipFile(io.BytesIO(toolkit_package.build_toolkit("http://x")))
+        assert ".access_code" not in zf.namelist(), "无凭据时不应写出空文件"
 
     def test_access_code_matches_project_file(self):
         """包内凭据须与项目 .access_code 一致（服务器配置为准）。"""

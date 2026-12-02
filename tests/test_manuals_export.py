@@ -232,9 +232,8 @@ class TestAccessCodeLocation:
         cands = [str(p) for p in tool._access_code_candidates()]
         # 包根：脚本同目录
         assert str(tool.TOOL_DIR) in cands[0]
-        # 仓库根：上溯两级
-        assert any(c.endswith(str(Path("需求单v1.0") / ".access_code")) or
-                   "需求单v1.0" in c for c in cands), f"未覆盖仓库根：{cands}"
+        # 仓库根：由 ROOT 推导，不能硬编码本机目录名（CI 检出目录名不同）
+        assert str(ROOT / ".access_code") in cands, f"未覆盖仓库根 {ROOT}：{cands}"
 
     def test_env_var_wins(self, monkeypatch):
         tool = self._tool()
