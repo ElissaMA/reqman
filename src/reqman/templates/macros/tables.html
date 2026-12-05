@@ -167,18 +167,19 @@
     <table class="table table-bordered table-sm mb-0" id="manualTable">
         <thead>
             <tr>
-                <th style="width:62%">参考手册网页地址</th>
-                <th style="width:30%">备注</th>
+                <th style="width:14%">类型</th>
+                <th style="width:44%">章节号</th>
+                <th style="width:34%">标题</th>
                 {% if editable and show_delete %}<th style="width:8%">操作</th>{% endif %}
             </tr>
         </thead>
         <tbody>
             {% if manuals %}
             {% for m in manuals %}
-            {{ manual_row(m.url, m.label, editable, show_delete) }}
+            {{ manual_row(m.type, m.chapter, m.label, editable, show_delete) }}
             {% endfor %}
             {% elif not editable %}
-            <tr><td colspan="3" class="text-muted text-center py-2">无</td></tr>
+            <tr><td colspan="4" class="text-muted text-center py-2">无</td></tr>
             {% endif %}
         </tbody>
     </table>
@@ -186,14 +187,24 @@
 {% endmacro %}
 
 
-{% macro manual_row(url, label, editable=true, show_delete=true) %}
+{% macro manual_row(manual_type, chapter, label, editable=true, show_delete=true) %}
 <tr>
     <td>
         {% if editable %}
-        <input type="text" class="form-control form-control-sm" name="manual_url[]"
-               value="{{ url }}" placeholder="http://tp3.sichuanair.com:8000/airnavx/document/...">
+        <select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型">
+            <option value="AMM" {{ 'selected' if manual_type == 'AMM' }}>AMM</option>
+            <option value="IPC" {{ 'selected' if manual_type == 'IPC' }}>IPC</option>
+        </select>
         {% else %}
-        {{ url }}
+        {{ manual_type or '-' }}
+        {% endif %}
+    </td>
+    <td>
+        {% if editable %}
+        <input type="text" class="form-control form-control-sm" name="manual_chapter[]"
+               value="{{ chapter }}" placeholder="71-13-00-010-010-A 或 24-21-51-81B">
+        {% else %}
+        <code>{{ chapter or '-' }}</code>
         {% endif %}
     </td>
     <td>

@@ -226,12 +226,13 @@ function addRow(type) {
     tbody.appendChild(tr);
 }
 
-// 参考手册行：URL + 备注（爬取时按 URL 逐页导出 PDF）
+// 参考手册行：类型 + 章节号 + 标题（按章节号在 AirNavX 检索后导出 PDF）
 function addManualRow() {
     var table = document.getElementById("manualTable");
     if (!table) return;
     var tr = document.createElement("tr");
-    tr.innerHTML = '<td><input type="text" class="form-control form-control-sm" name="manual_url[]" placeholder="http://tp3.sichuanair.com:8000/airnavx/document/..."></td>' +
+    tr.innerHTML = '<td><select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型"><option value="AMM">AMM</option><option value="IPC">IPC</option></select></td>' +
+        '<td><input type="text" class="form-control form-control-sm" name="manual_chapter[]" placeholder="71-13-00-010-010-A 或 24-21-51-81B"></td>' +
         '<td><input type="text" class="form-control form-control-sm" name="manual_label[]" placeholder="备注（可选）"></td>' +
         '<td class="text-center"><button type="button" class="btn btn-outline-danger btn-sm" aria-label="删除此行" onclick="this.closest(\'tr\').remove()">&times;</button></td>';
     table.querySelector("tbody").appendChild(tr);

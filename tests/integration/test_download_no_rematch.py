@@ -19,8 +19,7 @@ def _item(code, name, **extra):
                    "remark": "", "usage_type": ""}],
         "materials": [{"material_name": f"{name}航材", "part_number": "M-1", "quantity": "1",
                        "remark": "", "usage_type": ""}],
-        "manuals": [{"url": f"http://tp3.sichuanair.com:8000/airnavx/document/{code}/toc"
-                            f"?itemId={code}", "label": name}],
+        "manuals": [{"type": "AMM", "chapter": "71-13-00-010-010-A", "label": name}],
     }
     base.update(extra)
     return base

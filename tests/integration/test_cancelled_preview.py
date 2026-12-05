@@ -197,7 +197,7 @@ def _revoked_alongside_normal_package(store):
                    "remark": "", "usage_type": ""}],
         "materials": [{"material_name": "正常航材A", "part_number": "M-OK", "quantity": "1",
                        "remark": "", "usage_type": ""}],
-        "manuals": [{"url": "http://tp3.sichuanair.com:8000/airnavx/document/OK/toc?itemId=OK",
+        "manuals": [{"type": "AMM", "chapter": "71-13-00-010-010-A", "url": "?itemId=OK",
                      "label": "正常手册"}],
     }
     revoked = {
@@ -208,7 +208,7 @@ def _revoked_alongside_normal_package(store):
                    "remark": "", "usage_type": ""}],
         "materials": [{"material_name": "撤销航材X", "part_number": "M-CX", "quantity": "1",
                        "remark": "", "usage_type": ""}],
-        "manuals": [{"url": "http://tp3.sichuanair.com:8000/airnavx/document/CX/toc?itemId=CX",
+        "manuals": [{"type": "AMM", "chapter": "78-32-00-010-010-A", "url": "?itemId=CX",
                      "label": "撤销手册"}],
     }
     pkg = _package([], "撤销全输出排除测试包")
@@ -259,7 +259,7 @@ def test_revoked_card_excluded_from_reference_manuals(store):
     from reqman.services.manuals_service import collect_manuals
 
     pkg = _revoked_alongside_normal_package(store)
-    urls = [m["url"] for group in collect_manuals(store, pkg, "发动机") for m in group["manuals"]]
-    assert any("itemId=OK" in u for u in urls)          # 正常卡手册保留
+    urls = [m["chapter"] for group in collect_manuals(store, pkg, "发动机") for m in group["manuals"]]
+    assert any("71-13-00-010" in u for u in urls)      # 正常卡手册保留
     assert not any("itemId=CX" in u for u in urls)      # 撤销卡手册剔除
 

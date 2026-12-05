@@ -103,7 +103,7 @@ def _seed_full_card(svc):
                             "quantity": "2", "remark": "工具备注", "usage_type": "必须使用"}],
                     materials=[{"material_name": "契约航材", "part_number": "M-1",
                                 "quantity": "3", "remark": "航材备注", "usage_type": "必须使用"}],
-                    manuals=[{"url": f"{AIRNAV}/document/A/toc?itemId=CONTRACT-{suffix}", "label": "契约手册"}])
+                    manuals=[{"type": "AMM", "chapter": f"71-13-00-010-01{suffix[:1]}-A", "label": "契约手册"}])
     return svc.get_card(card["id"])
 
 
@@ -121,7 +121,7 @@ def _seed_full_set(svc):
                                  "quantity": "4", "remark": "组工具备注", "usage_type": "必须使用"}],
                          materials=[{"material_name": "组航材", "part_number": "GM-1",
                                      "quantity": "5", "remark": "组航材备注", "usage_type": "必须使用"}],
-                         manuals=[{"url": f"{AIRNAV}/document/B/toc?itemId=CONTRACT-{suffix}", "label": "组手册"}])
+                         manuals=[{"type": "AMM", "chapter": f"71-13-00-410-01{suffix[:1]}-A", "label": "组手册"}])
     return svc.get_card_set(created["id"])
 
 
@@ -183,7 +183,7 @@ class TestFormRenderContract:
         html = client.get(f"/card/{card['id']}/edit").get_data(as_text=True)
         assert "契约工具" in _row_values(html, "tool_name[]")
         assert "契约航材" in _row_values(html, "mat_name[]")
-        assert any("/document/A/toc" in v for v in _row_values(html, "manual_url[]")), \
+        assert any(v.startswith("71-13-00-010") for v in _row_values(html, "manual_chapter[]")), \
             "工卡表单未渲染已存的手册地址"
 
     def test_set_form_rows_match_model(self, client, svc):
@@ -192,23 +192,23 @@ class TestFormRenderContract:
         html = client.get(f"/card/sets/{set_data['id']}/edit").get_data(as_text=True)
         assert "组工具" in _row_values(html, "tool_name[]"), "工卡组表单未渲染组工具"
         assert "组航材" in _row_values(html, "mat_name[]"), "工卡组表单未渲染组航材"
-        assert any("/document/B/toc" in v for v in _row_values(html, "manual_url[]")), \
+        assert any(v.startswith("71-13-00-410") for v in _row_values(html, "manual_chapter[]")), \
             "工卡组表单未渲染已存的手册地址"
 
     def test_edit_roundtrip_reflects_update(self, client, svc):
         """改后再打开：显示新值且不残留旧值（覆盖「渲染了但渲染的是旧数据」）。"""
         card = _seed_full_card(svc)
-        new_url = f"{AIRNAV}/document/C/toc?itemId=CONTRACT-NEW"
+        new_url = "78-32-00-010-010-A"
         client.post(f"/card/{card['id']}/edit", data={
             "task_code": card["task_code"], "task_name": "改名后", "category": "电子",
-            "manual_url[]": [new_url], "manual_label[]": ["新手册"],
+            "manual_type[]": ["AMM"], "manual_chapter[]": [new_url], "manual_label[]": ["新手册"],
             "confirm_no_tools": "1", "confirm_no_mats": "1", "confirm_no_reminder": "1",
         }, headers=AJAX)
         html = client.get(f"/card/{card['id']}/edit").get_data(as_text=True)
         assert "改名后" in _input_values(html, "task_name")
         assert "电子" in _input_values(html, "category")
-        assert "/document/C/toc" in " ".join(_row_values(html, "manual_url[]"))
-        assert "/document/A/toc" not in " ".join(_row_values(html, "manual_url[]"))
+        assert new_url in " ".join(_row_values(html, "manual_chapter[]"))
+        assert "71-13-00-010" not in " ".join(_row_values(html, "manual_chapter[]"))
 
 
 # ============ 详情弹窗数据源：接口返回 vs 库值 ============
@@ -243,7 +243,7 @@ class TestDetailDataContract:
                         if s["id"] == set_data["id"])
         assert embedded["tools"] and embedded["tools"][0]["device_name"] == "组工具"
         assert embedded["materials"] and embedded["materials"][0]["material_name"] == "组航材"
-        assert embedded["manuals"] and "/document/B/toc" in embedded["manuals"][0]["url"]
+        assert embedded["manuals"] and embedded["manuals"][0]["chapter"].startswith("71-13-00-410")
 
     def test_cancelled_list_embeds_manuals(self, client, svc):
         """作废卡列表同样直接传模型对象，字段不能丢。"""
@@ -323,7 +323,7 @@ class TestValidationFailureBackfill:
             "name": "改名后", "category": "",          # category 必填缺失 → 重渲染
             "tool_name[]": ["回填工具"], "tool_pn[]": ["TP-1"], "tool_qty[]": ["9"],
             "tool_remark[]": [""], "tool_type[]": ["必须使用"],
-            "manual_url[]": ["http://tp3.sichuanair.com:8000/airnavx/x"],
+            "manual_chapter[]": ["http://tp3.sichuanair.com:8000/airnavx/x"],
             "manual_label[]": ["回填手册"],
         })
         html = resp.get_data(as_text=True)
@@ -341,7 +341,7 @@ class TestValidationFailureBackfill:
         cid = next(c["id"] for c in svc.list_cards() if c["task_code"] == code)
         resp = client.post(f"/card/{cid}/edit", data={
             "task_code": code, "task_name": "卡改名", "category": "",   # 缺专业
-            "manual_url[]": ["http://tp3.sichuanair.com:8000/airnavx/y"],
+            "manual_chapter[]": ["http://tp3.sichuanair.com:8000/airnavx/y"],
             "manual_label[]": ["卡回填手册"],
         })
         html = resp.get_data(as_text=True)
@@ -372,7 +372,7 @@ class TestAllValidationFailuresRerender:
         "category": "发动机",
         "tool_name[]": ["保留工具"], "tool_pn[]": ["TP-1"], "tool_qty[]": ["7"],
         "tool_remark[]": [""], "tool_type[]": ["必须使用"],
-        "manual_url[]": ["http://tp3.sichuanair.com:8000/airnavx/keep"],
+        "manual_chapter[]": ["http://tp3.sichuanair.com:8000/airnavx/keep"],
         "manual_label[]": ["保留手册"],
     }
 
@@ -401,7 +401,7 @@ class TestAllValidationFailuresRerender:
         code, cid = self._seed(client, svc)
         data = {"task_code": code, "task_name": "改名后", "category": "发动机",
                 "reminder_type": "一般提醒", "confirm_no_mats": "1",
-                "manual_url[]": ["http://tp3.sichuanair.com:8000/airnavx/keep"],
+                "manual_chapter[]": ["http://tp3.sichuanair.com:8000/airnavx/keep"],
                 "manual_label[]": ["保留手册"]}
         resp = client.post(f"/card/{cid}/edit", data=data)
         assert resp.status_code == 200, f"应为重渲染 200，实际 {resp.status_code}"
@@ -414,11 +414,11 @@ class TestAllValidationFailuresRerender:
         code, cid = self._seed(client, svc)
         data = {**self._BASE, "task_code": code, "reminder_type": "一般提醒",
                 "confirm_no_tools": "1", "confirm_no_mats": "1",
-                "manual_url[]": ["http://evil.example.com/x"], "manual_label[]": ["保留手册"]}
+                "manual_chapter[]": ["http://evil.example.com/x"], "manual_label[]": ["保留手册"]}
         resp = client.post(f"/card/{cid}/edit", data=data)
         assert resp.status_code == 200, "非法手册地址应重渲染而非重定向"
         body = resp.get_data(as_text=True)
-        assert "参考手册地址无效" in body or "manual_url" in body, "未提示非法地址"
+        assert "章节号" in body and "manual_chapter" in body, "未提示章节号格式错误"
         assert "保留工具" in _row_values(resp.get_data(as_text=True), "tool_name[]")
 
     def test_set_form_all_paths_rerender(self, client, svc):
@@ -430,7 +430,7 @@ class TestAllValidationFailuresRerender:
                 "card_codes[]": ["AS-1", "AS-2"],
                 "tool_name[]": ["组工具"], "tool_pn[]": ["GT"], "tool_qty[]": ["1"],
                 "tool_remark[]": [""], "tool_type[]": ["必须使用"],
-                "manual_url[]": ["http://tp3.sichuanair.com:8000/airnavx/g"],
+                "manual_chapter[]": ["http://tp3.sichuanair.com:8000/airnavx/g"],
                 "manual_label[]": ["组手册"],
                 "confirm_no_mats": "1"}            # 缺 reminder
         resp = client.post(f"/card/sets/{sid}/edit", data=data)
@@ -455,9 +455,9 @@ class TestPreviewManualsEndToEnd:
         svc.update_card(card["id"],
                         tools_confirmed=True, materials_confirmed=True,
                         reminder_confirmed=True, reminder_type="一般提醒",
-                        manuals=[{"url": "http://tp3.sichuanair.com:8000/airnavx/document/A/toc?itemId=E1",
+                        manuals=[{"type": "AMM", "chapter": "71-13-00-010-010-A",
                                   "label": "手册1"},
-                                 {"url": "http://tp3.sichuanair.com:8000/airnavx/document/B/toc?itemId=E2",
+                                 {"type": "IPC", "chapter": "24-21-51-81B",
                                   "label": "手册2"}])
         pkg = store.save_work_package({
             "reg": "B-302S", "description": "32A端到端", "date": "2026-11-26",
@@ -476,7 +476,7 @@ class TestPreviewManualsEndToEnd:
                               query_string={"package_id": pid, "category": "机体"},
                               headers=AJAX)
         assert worklist.status_code == 200
-        urls = [m["url"] for g in worklist.get_json()["data"]["groups"] for m in g["manuals"]]
+        urls = [m["chapter"] for g in worklist.get_json()["data"]["groups"] for m in g["manuals"]]
         assert len(urls) == 2
 
     def test_preview_html_has_export_dropdown(self, client, store):

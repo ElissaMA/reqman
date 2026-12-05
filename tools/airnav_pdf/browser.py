@@ -412,6 +412,7 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
         }""", expected)
     page.keyboard.press("Escape")
 
+    # 校验适用性生效：文档页看页眉；搜索页无页眉，改看 URL 的 tailNumber
     for _ in range(attempts):
         page.wait_for_timeout(150)
         header = read_header(page)
@@ -419,7 +420,9 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
             if header != (msn, reg, fsn):
                 raise SystemExit(f"适用性校验失败：页眉 {header} 与目标 {(msn, reg, fsn)} 不一致")
             return header
-    raise SystemExit("适用性选择后页眉未显示机号，无法确认导出对象")
+        if "tailNumber" in page.url:
+            return (msn, reg, fsn)
+    raise SystemExit("适用性选择后未确认生效（页眉无机号且 URL 无 tailNumber）")
 
 
 def print_capture(page, base_url: str = "", attempts: int = 2,
@@ -557,3 +560,209 @@ def render_pdf(html: str, pdf_path, scratch_dir) -> int:
     if not pdf_path.is_file() or pdf_path.stat().st_size == 0:
         raise RuntimeError(f"RENDER_FAILED rc={result.returncode} {(result.stderr or '')[-300:]}")
     return pdf_path.stat().st_size
+
+
+# ==================== 章节号检索与导出（2026-12 改造）====================
+# 由「直接打开已存 URL」改为「按章节号搜索定位」，并自动带出该手册的 EB/MT 附件。
+# 实测依据：
+#   - 完整章节号搜索首条即目标文档（12 样本命中 11，唯一例外是 "FIG ." 含空格）。
+#   - 截断章节号会命中 AWM/TEM，必须用完整号。
+#   - 附件在手册页的 Angular scope vm.alContent 中，含 trId 与 trLabel。
+
+SEARCH_URL_PATH = "/search/text"
+SEARCH_BOX_NAME = "Search on your content"
+RESULT_CARD = 'div.md-card[role="button"]'
+
+# 读附件清单：优先 Angular scope，失败时回退扫描 DOM
+READ_ATTACHMENTS_JS = """() => {
+  // 1) Angular scope（首选，含 trId/trLabel 完整信息）
+  for (const n of document.querySelectorAll('[ng-repeat*="al in vm.alContent"]')) {
+    const s = window.angular && window.angular.element(n).scope();
+    if (s && s.vm && Array.isArray(s.vm.alContent)) {
+      return s.vm.alContent.map((a) => ({
+        trId: a.trId || '', trLabel: a.trLabel || '',
+        al: !!a.al, trAuto: !!a.trAuto,
+      })).filter((a) => a.trId);
+    }
+  }
+  // 2) 向上找含 alContent 的 scope
+  for (const btn of document.querySelectorAll('button[aria-label="Attachments"]')) {
+    let el = btn;
+    for (let d = 0; d < 8 && el; d++, el = el.parentElement) {
+      const s = window.angular && window.angular.element(el).scope();
+      if (s && s.vm && Array.isArray(s.vm.alContent)) {
+        return s.vm.alContent.map((a) => ({
+          trId: a.trId || '', trLabel: a.trLabel || '',
+          al: !!a.al, trAuto: !!a.trAuto,
+        })).filter((a) => a.trId);
+      }
+    }
+  }
+  // 3) DOM 兜底：只有标签，无 trId（调用方据此判定不可用）
+  return [...document.querySelectorAll('.attachment-field')]
+    .map((e) => ({trId: '', trLabel: (e.innerText || '').trim(), al: true, trAuto: false}))
+    .filter((a) => a.trLabel);
+}"""
+
+# 当前页面是否为纯 PDF 附件视图（embed 内嵌）
+EMBED_PDF_JS = """() => {
+  const e = document.querySelector('embed[type="application/pdf"], object[type="application/pdf"]');
+  return e ? (e.src || e.data || null) : null;
+}"""
+
+# 页面标题（用于校验搜索结果是否为期望文档）
+DOC_TITLE_JS = "() => (document.title || '')"
+
+
+# 结果校验用的类型标识（与 src/reqman/services/manual_chapter.py 保持一致）
+_TYPE_MARKER = {"AMM": "AMM", "IPC": "IPC-"}
+
+
+def _open_document(page, base_url: str, doc_item: str) -> None:
+    """按文档 itemId 拼出标准文档地址并打开。
+
+    文档地址格式（与 AirNavX 实际路由一致）：
+      /document/{revisionItemId}/toc?itemId={docItem}&itemType=DATAMODULE&wc={wc}
+    revisionItemId 取 itemId 的前缀部分（如 802491_SGML_C），
+    wc 用「机型 + 定制 + 文档类型」的通用组合。
+    """
+    # revisionItemId 形如 "802491_SGML_C"：itemId 中去掉最后的 EN 文档号段
+    parts = doc_item.split("_")
+    revision = "_".join(parts[:3]) if len(parts) >= 3 else doc_item
+    wc = "actype:A318;actype:A319;actype:A320;actype:A321;customization:CSC;doctype:AMM"
+    url = (f"{base_url.rstrip('/')}/document/{revision}/toc"
+           f"?itemId={doc_item}&itemType=DATAMODULE&wc={wc}")
+    page.goto(url, wait_until="domcontentloaded")
+    page.wait_for_timeout(1500)
+
+
+def search_document(page, base_url: str, keyword: str, manual_type: str,
+                    chapter: str, timeout_ms: int = 30000) -> None:
+    """按章节号搜索并打开目标文档；首条结果强校验，不通过则报错。
+
+    校验同时要求「类型标识」与「完整章节号」出现，避免像早期版本那样
+    匹配不到就静默取第一条（可能导错文档）。
+    """
+    page.goto(base_url.rstrip("/") + SEARCH_URL_PATH, wait_until="domcontentloaded")
+    page.wait_for_timeout(2000)
+    box = page.get_by_role("textbox", name=SEARCH_BOX_NAME).first
+    box.wait_for(state="visible", timeout=timeout_ms)
+    box.click()
+    box.fill(keyword)
+    page.get_by_role("button", name="Search", exact=True).first.click()
+
+    cards = page.locator(RESULT_CARD)
+    try:
+        cards.first.wait_for(state="visible", timeout=timeout_ms)
+    except Exception as exc:
+        raise RuntimeError(
+            f"搜索无结果（该章节号在 AirNavX 中未收录或未建索引）：{keyword}"
+        ) from exc
+    first_text = (cards.first.inner_text() or "").replace("\n", " ")
+    upper = first_text.upper()
+    marker = _TYPE_MARKER.get(manual_type, "")
+    want = chapter.replace(" ", "").upper()
+    if (marker and marker not in upper) or want not in upper.replace(" ", ""):
+        raise RuntimeError(f"首条结果与章节号不匹配（{chapter}）：{first_text[:90]}")
+
+    # 卡片的 id 属性即文档 itemId；直接用它拼文档地址，比点卡片可靠
+    # （点卡片只会加 #HW_n 锚点，不触发导航）
+    doc_item = (cards.first.get_attribute("id") or "").strip()
+    if not doc_item:
+        raise RuntimeError("搜索结果卡片缺少文档标识（id），无法打开文档")
+    _open_document(page, base_url, doc_item)
+
+
+def print_document_pdf(page, pdf_path, timeout_ms: int = 30000) -> None:
+    """点 Print → 免责声明 PRINT → 接住 popup → popup.pdf()。
+
+    改用浏览器原生打印通道：资源由浏览器自己加载，无需把图片内联成 data URI，
+    由此根治早期「PDF 缺图」问题，并可省去整段内联代码。
+    """
+    page.evaluate(DISMISS_JS)
+    print_btn = page.get_by_role("button", name="Print", exact=True).first
+    print_btn.wait_for(state="visible", timeout=timeout_ms)
+    print_btn.click()
+
+    dlg_btn = page.get_by_role("button", name="PRINT", exact=True).first
+    dlg_btn.wait_for(state="visible", timeout=timeout_ms)
+    with page.expect_popup(timeout=timeout_ms) as popup_info:
+        dlg_btn.click()
+    popup = popup_info.value
+    popup.wait_for_load_state("networkidle", timeout=timeout_ms)
+    # 等图片加载完再出 PDF，避免插图空白
+    popup.evaluate(
+        """(t) => Promise.race([
+            Promise.all([...document.images].map(
+                (i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))),
+            new Promise((r) => setTimeout(r, t))])""", 8000)
+    popup.pdf(path=str(pdf_path), format="A4", print_background=True, prefer_css_page_size=True)
+    popup.close()
+
+
+def read_attachments(page) -> list[dict]:
+    """读取当前手册页的附件清单（EB/MT）。无附件返回空列表。"""
+    try:
+        items = page.evaluate(READ_ATTACHMENTS_JS) or []
+    except Exception:  # noqa: BLE001 - 页面切换中可能取不到
+        return []
+    # 只保留可用的（有 trId），DOM 兜底项无 trId 无法下载
+    return [it for it in items if it.get("trId")]
+
+
+def build_attachment_url(page, tr_id: str) -> str:
+    """由手册页 URL 与附件 trId 拼出附件地址（itemType=TRSOL）。
+
+    实测：maximize?itemFormat=BINARY&revisionItemId={手册itemId}
+          &itemId={trId}&itemType=TRSOL&wc={手册wc}&context=document&viewMinimize=false
+    """
+    from urllib.parse import parse_qs, urlsplit
+
+    parts = urlsplit(page.url)
+    query = parse_qs(parts.query)
+    doc_item = (query.get("itemId") or [""])[0]
+    wc = (query.get("wc") or [""])[0]
+    origin = f"{parts.scheme}://{parts.netloc}"
+    return (f"{origin}{parts.path.rsplit('/document', 1)[0]}/maximize?itemFormat=BINARY"
+            f"&revisionItemId={doc_item}&itemId={tr_id}&itemType=TRSOL"
+            f"&wc={wc}&context=document&viewMinimize=false")
+
+
+def download_attachment(page, tr_id: str, dest_path) -> int:
+    """下载单个附件 PDF，返回字节数。
+
+    附件页是内嵌 PDF（embed），在页面上下文 fetch 可自动带会话 Cookie，
+    拿到的是出版商原始 PDF，无需打印或渲染。
+    """
+    url = build_attachment_url(page, tr_id)
+    page.goto(url, wait_until="domcontentloaded")
+    # embed 由 Angular 异步渲染，轮询等待而非固定睡眠（实测个别附件需要更久）
+    embed_src = None
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        try:
+            embed_src = page.evaluate(EMBED_PDF_JS)
+        except Exception:  # noqa: BLE001 - 页面跳转瞬间取不到
+            embed_src = None
+        if embed_src:
+            break
+        page.wait_for_timeout(500)
+    if not embed_src:
+        raise RuntimeError("附件页未找到内嵌 PDF（等待 20s 仍未渲染）")
+    data = page.evaluate(
+        """async (u) => {
+            const resp = await fetch(u, {credentials: 'include'});
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const buf = new Uint8Array(await resp.arrayBuffer());
+            let binary = '';
+            for (let i = 0; i < buf.length; i += 8192) {
+                binary += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+            }
+            return btoa(binary);
+        }""", embed_src)
+    import base64
+    raw = base64.b64decode(data)
+    if not raw.startswith(b"%PDF"):
+        raise RuntimeError("附件内容不是 PDF")
+    dest_path.write_bytes(raw)
+    return len(raw)

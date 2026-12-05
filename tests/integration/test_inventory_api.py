@@ -692,7 +692,7 @@ class TestManualsEndpoints:
     def _matched_package(store, extra_manuals=()):
         store.add("MAN-1", "手册卡1", "发动机")
         store.add("MAN-2", "手册卡2", "机体")
-        manuals = [{"url": f"http://tp3.sichuanair.com:8000/airnavx/document/{i}/toc?itemId={i}",
+        manuals = [{"type": "AMM", "chapter": f"71-13-00-010-{i:03d}-A",
                     "label": f"m{i}"} for i in range(2)]
         pkg = store.save_work_package({
             "reg": "B-8162", "description": "手册接口测试包", "date": "2026-11-17",

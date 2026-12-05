@@ -709,8 +709,8 @@ class TestCancelledCardsPage:
 class TestManualsFormRoundtrip:
     """参考手册「保存 → 重新打开」必须回显（原缺陷：编辑页 GET 漏传 manuals 导致空白）。"""
 
-    URL_A = "http://tp3.sichuanair.com:8000/airnavx/document/A/toc?itemId=EOJC-A320-21-2023-007-A"
-    URL_B = "http://tp3.sichuanair.com:8000/airnavx/document/B/toc?itemId=EOJC-A320-21-2023-008-A"
+    URL_A = "71-13-00-010-010-A"
+    URL_B = "71-13-00-410-010-A"
 
     @staticmethod
     def _card_id(svc, code):
@@ -719,7 +719,8 @@ class TestManualsFormRoundtrip:
     def _create(self, client, svc, code, urls, labels, headers):
         resp = client.post("/card/new", data={
             "task_code": code, "task_name": "手册回归卡", "category": "发动机",
-            "manual_url[]": urls, "manual_label[]": labels,
+            "manual_type[]": ["AMM"] * len(urls),
+            "manual_chapter[]": urls, "manual_label[]": labels,
             "confirm_no_tools": "1", "confirm_no_mats": "1", "confirm_no_reminder": "1",
         }, headers=headers)
         assert resp.status_code == 200, resp.get_data(as_text=True)
@@ -736,22 +737,26 @@ class TestManualsFormRoundtrip:
     def test_saved_manuals_reload_after_edit(self, client, svc, ajax_headers):
         """编辑保存新地址后，再次打开应显示新值、不残留旧值。"""
         cid = self._create(client, svc, "RT-008-A", [self.URL_A], ["原"], ajax_headers)
-        new_url = "http://tp3.sichuanair.com:8000/airnavx/document/C/toc?itemId=EOJC-A320-21-2023-009-A"
+        new_url = "78-32-00-010-010-A"
         resp = client.post(f"/card/{cid}/edit", data={
             "task_code": "RT-008-A", "task_name": "手册回归卡", "category": "发动机",
-            "manual_url[]": [new_url], "manual_label[]": ["改后"],
+            "manual_type[]": ["AMM"], "manual_chapter[]": [new_url], "manual_label[]": ["改后"],
             "confirm_no_tools": "1", "confirm_no_mats": "1", "confirm_no_reminder": "1",
         }, headers=ajax_headers)
         assert resp.status_code == 200
         html = client.get(f"/card/{cid}/edit").get_data(as_text=True)
-        assert new_url in html and self.URL_A not in html
+        # 只校验「手册输入的 value 属性」，不能校验全文包含——
+        # 输入框 placeholder 里就有示例章节号，全文匹配会误判。
+        import re as _re
+        found = _re.findall(r'name="manual_chapter\[\]"[^>]*value="([^"]*)"', html)
+        assert found == [new_url], f"编辑页应只回显新值，实际 {found}"
 
     def test_card_detail_returns_manuals(self, client, svc, ajax_headers):
         """列表页详情弹窗数据源：详情接口必须带 manuals 字段。"""
         cid = self._create(client, svc, "RT-009-A", [self.URL_A], ["主"], ajax_headers)
         data = client.get(f"/card/{cid}", headers=ajax_headers).get_json()["data"]
         assert len(data.get("manuals") or []) == 1
-        assert data["manuals"][0]["url"] == self.URL_A
+        assert data["manuals"][0]["chapter"] == self.URL_A
 
     def test_set_form_shows_saved_manuals(self, client, svc, ajax_headers):
         """工卡组编辑页同样要回显（同一缺陷的另一入口）。"""
@@ -763,7 +768,7 @@ class TestManualsFormRoundtrip:
         client.post(f"/card/sets/{sid}/edit", data={
             "name": "手册组", "description": "d", "category": "发动机",
             "card_codes[]": ["RT-SET-1", "RT-SET-2"],
-            "manual_url[]": [self.URL_A], "manual_label[]": ["组手册"],
+            "manual_type[]": ["AMM"], "manual_chapter[]": [self.URL_A], "manual_label[]": ["组手册"],
             "confirm_no_tools": "1", "confirm_no_mats": "1", "confirm_no_reminder": "1",
         }, headers=ajax_headers)
         html = client.get(f"/card/sets/{sid}/edit").get_data(as_text=True)
@@ -779,7 +784,7 @@ class TestSetListEmbeddedData:
         for code in ("CP-1", "CP-2"):
             svc.add_card(code, "卡", "发动机")
         svc.add_card_set("完整性组", "d", "发动机", card_codes=["CP-1", "CP-2"],
-                         manuals=[{"url": "http://tp3.sichuanair.com:8000/airnavx/x",
+                         manuals=[{"chapter": "://tp3.sichuanair.com:8000/airnavx/x",
                                    "label": "组手册"}])
         html = client.get("/card/sets").get_data(as_text=True)
         match = re.search(r"var sets = (\[.*?\]);\n", html, re.DOTALL)

@@ -5,7 +5,7 @@ from datetime import datetime
 
 from flask import current_app, flash, redirect, render_template, request
 
-from ...config import AIRNAV_URL_PREFIX, CATEGORIES, REMINDER_TYPES, TASK_TYPES, USAGE_TYPES
+from ...config import CATEGORIES, REMINDER_TYPES, TASK_TYPES, USAGE_TYPES
 from ...services.card_service import ServiceError
 from ...utils.error_handlers import ValidationError, is_ajax, safe_referrer
 from ...utils.response import api_error
@@ -13,28 +13,48 @@ from ...utils.response import api_error
 logger = logging.getLogger(__name__)
 
 
-def _parse_manuals():
-    """解析参考手册地址列表，返回 (manuals, error_msg, error_field)。
+def _collect_submitted_manuals(form) -> list[dict]:
+    """从已提交表单原样收集手册行，供校验失败时回填。
 
-    表单字段：manual_url[] 与 manual_label[] 按序配对。
-    校验：非空、前缀必须是本单位 AirNavX（config.AIRNAV_URL_PREFIX，可用环境变量
-    覆盖）、同一 URL 去重（保留首条）。
+    与 _parse_manuals 的区别：**不做校验**，非法值也原样带回，
+    否则用户重渲染后已填内容会丢失。
     """
-    prefix = current_app.config.get("AIRNAV_URL_PREFIX") or AIRNAV_URL_PREFIX
-    urls = request.form.getlist("manual_url[]")
-    labels = request.form.getlist("manual_label[]")
-    manuals, seen = [], set()
-    for index, raw in enumerate(urls):
-        url = (raw or "").strip()
-        if not url:
-            continue
-        if not url.startswith(prefix):
-            return None, f"第 {index + 1} 条参考手册地址无效：须以 {prefix} 开头", "manual_url"
-        if url in seen:
-            continue
-        seen.add(url)
+    types = form.getlist("manual_type[]")
+    chapters = form.getlist("manual_chapter[]")
+    labels = form.getlist("manual_label[]")
+    out: list[dict] = []
+    for index in range(max(len(types), len(chapters))):
+        manual_type = (types[index] if index < len(types) else "") or ""
+        chapter = (chapters[index] if index < len(chapters) else "") or ""
         label = (labels[index] if index < len(labels) else "") or ""
-        manuals.append({"url": url, "label": label.strip()})
+        if not (manual_type.strip() or chapter.strip() or label.strip()):
+            continue
+        out.append({
+            "type": manual_type.strip().upper(),
+            "chapter": chapter.strip(),
+            "label": label.strip(),
+        })
+    return out
+
+
+def _parse_manuals():
+    """解析参考手册列表，返回 (manuals, error_msg, error_field)。
+
+    表单字段：manual_type[] / manual_chapter[] / manual_label[] 按序配对。
+    存储结构：{"type": "AMM"|"IPC", "chapter": "71-13-00-010-010-A", "label": "..."}
+
+    2026-12 改造：由「存 AirNavX 网页地址」改为「存类型 + 章节号」。
+    章节号便于人工录入与核对，检索时按章节号在 AirNavX 搜索定位文档。
+    校验包含归一化（剥 TASK/FIG 前缀、去空格、转大写）与格式检查。
+    """
+    from ...services.manual_chapter import parse_typed_manuals
+
+    types = request.form.getlist("manual_type[]")
+    chapters = request.form.getlist("manual_chapter[]")
+    labels = request.form.getlist("manual_label[]")
+    manuals, error_msg, error_field = parse_typed_manuals(types, chapters, labels)
+    if error_msg:
+        return None, error_msg, error_field
     return manuals, None, None
 
 
@@ -128,15 +148,8 @@ def _card_form_render_kwargs(form, card=None, edit_mode=False):
     except ServiceError:
         tools, materials = [], []
 
-    # 校验失败重渲染时回填参考手册（尽力解析，非法 URL 也原样带回供用户修正）
-    manuals_for_render = []
-    render_urls = form.getlist("manual_url[]")
-    render_labels = form.getlist("manual_label[]")
-    for i, raw in enumerate(render_urls):
-        url = (raw or "").strip()
-        if url:
-            label = (render_labels[i] if i < len(render_labels) else "") or ""
-            manuals_for_render.append({"url": url, "label": label.strip()})
+    # 校验失败重渲染时回填参考手册（原样带回，非法值也保留供用户修正）
+    manuals_for_render = _collect_submitted_manuals(form)
 
     return {
         "card": card_for_render,
@@ -188,14 +201,7 @@ def _set_form_render_kwargs(form, set=None, edit_mode=False):
     except ServiceError:
         tools, materials = [], []
 
-    manuals_for_render = []
-    render_urls = form.getlist("manual_url[]")
-    render_labels = form.getlist("manual_label[]")
-    for i, raw in enumerate(render_urls):
-        url = (raw or "").strip()
-        if url:
-            label = (render_labels[i] if i < len(render_labels) else "") or ""
-            manuals_for_render.append({"url": url, "label": label.strip()})
+    manuals_for_render = _collect_submitted_manuals(form)
 
     return {
         "set": set_for_render,

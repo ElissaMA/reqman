@@ -317,6 +317,10 @@ def build_toolkit(server_url: str) -> bytes:
         # 参考手册导出
         for name in ("main.py", "browser.py", "urlclean.py"):
             zf.writestr(name, (tool_dir / name).read_text(encoding="utf-8"))
+        # 章节号归一化/校验逻辑与服务器共用同一份源码，避免两边规则漂移
+        chapter_src = Path(__file__).resolve().parents[1] / "services" / "manual_chapter.py"
+        if chapter_src.is_file():
+            zf.writestr("manual_chapter.py", chapter_src.read_text(encoding="utf-8"))
         zf.writestr("start_manuals.bat", _start_manuals_bat())
     buf.seek(0)
     return buf.getvalue()

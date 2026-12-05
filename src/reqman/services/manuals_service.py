@@ -84,28 +84,31 @@ def collect_manuals(store, package: dict, category: str) -> list[dict]:
 
 
 def _entries(manuals: list) -> list[dict]:
-    """URL 去重保序，保留 label 供本地工具用作 PDF 文件名。"""
+    """按「类型 + 章节号」去重保序，输出给本地导出工具。
+
+    2026-12 改造：原先下发 url，现改为 type + chapter + label。
+    本地工具按章节号在 AirNavX 检索文档，按类型校验首条结果。
+    """
     out: list[dict] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for manual in manuals:
         if not isinstance(manual, dict):
             continue
-        url = str(manual.get("url") or "").strip()
-        if not url or url in seen:
+        manual_type = str(manual.get("type") or "").strip().upper()
+        chapter = str(manual.get("chapter") or "").strip()
+        if not manual_type or not chapter:
             continue
-        seen.add(url)
-        out.append({"url": url, "label": str(manual.get("label") or "").strip()})
+        key = (manual_type, chapter)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "type": manual_type,
+            "chapter": chapter,
+            "label": str(manual.get("label") or "").strip(),
+        })
     return out
 
-
-def _dedupe(manuals: list) -> list[str]:
-    """URL 去重保序，过滤空值与非字符串。"""
-    out: list[str] = []
-    for manual in manuals:
-        url = manual.get("url") if isinstance(manual, dict) else None
-        if isinstance(url, str) and url.strip() and url.strip() not in out:
-            out.append(url.strip())
-    return out
 
 
 def summary(store, package: dict) -> dict:

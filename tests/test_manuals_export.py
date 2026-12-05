@@ -59,7 +59,7 @@ class TestManualsAggregation:
         store.add("E-2", "卡2", "发动机")
         store.add("B-1", "卡3", "机体")
         st = store.add_set("发动机组", "d", "发动机")
-        store.update_set(st["id"], manuals=[{"url": "http://x/airnavx/a", "label": ""}])
+        store.update_set(st["id"], manuals=[{"type": "AMM", "chapter": "71-13-00-010-010-A", "label": ""}])
         for code in ("E-1", "E-2"):
             card = store.find_by_code(code)
             store.update(card["id"], set_id=st["id"])
@@ -72,14 +72,14 @@ class TestManualsAggregation:
         st = self._seed(store)
         pkg = {"matched": [
             {"task_code": "E-1", "category": "发动机", "set_id": st["id"],
-             "manuals": [{"url": "http://x/airnavx/b", "label": ""}]},
+             "manuals": [{"type": "AMM", "chapter": "71-13-00-410-010-A", "label": ""}]},
             {"task_code": "E-2", "category": "发动机", "set_id": st["id"], "manuals": []},
         ]}
         groups = collect_manuals(store, pkg, "发动机")
         assert len(groups) == 1
         assert groups[0]["kind"] == "set" and groups[0]["name"] == "发动机组"
         # 组手册 + 成员卡手册合并去重
-        assert {m["url"] for m in groups[0]["manuals"]} == {"http://x/airnavx/a", "http://x/airnavx/b"}
+        assert {m["chapter"] for m in groups[0]["manuals"]} == {"71-13-00-010-010-A", "71-13-00-410-010-A"}
 
     def test_standalone_card_is_own_group(self, tmp_path):
         from reqman.services.manuals_service import collect_manuals
@@ -87,11 +87,11 @@ class TestManualsAggregation:
         store = self._store(tmp_path)
         store.add("B-1", "卡3", "机体")
         pkg = {"matched": [{"task_code": "B-1", "category": "机体",
-                            "manuals": [{"url": "http://x/airnavx/c", "label": ""}]}]}
+                            "manuals": [{"type": "AMM", "chapter": "78-32-00-010-010-A", "label": ""}]}]}
         groups = collect_manuals(store, pkg, "机体")
         assert len(groups) == 1
         assert groups[0]["kind"] == "card"
-        assert [m["url"] for m in groups[0]["manuals"]] == ["http://x/airnavx/c"]
+        assert [m["chapter"] for m in groups[0]["manuals"]] == ["78-32-00-010-010-A"]
 
     def test_empty_category(self, tmp_path):
         from reqman.services.manuals_service import collect_manuals, summary
@@ -150,7 +150,7 @@ class TestManualsServiceSinglePass:
 
         monkeypatch.setattr(store, "get_all_sets", counted)
         pkg = {"matched": [{"task_code": "C1", "category": "发动机",
-                            "manuals": [{"url": "http://x/airnavx/a", "label": ""}]}]}
+                            "manuals": [{"type": "AMM", "chapter": "71-13-00-010-010-A", "label": ""}]}]}
         result = manuals_service.summary(store, pkg)
         assert calls["n"] == 1, f"应为单次读取，实际 {calls['n']} 次"
         assert result["发动机"] == 1
@@ -183,14 +183,15 @@ class TestAirnavBaseConfig:
 
         seen = {}
 
-        def fake_export(worklist, out_dir, headed=False, airnav_base=""):
+        def fake_export(worklist, out_dir, headed=False, airnav_base="",
+                        concurrency=3, force=False):
             seen["base"] = airnav_base
-            return 0, 0, [], []
+            return [], [], 0.0
 
         monkeypatch.setattr(tool, "fetch_worklist", lambda *a: {
             "package": "p", "reg": "B-1", "msn": "1", "fsn": "2",
             "airnav_base": "http://server.example.com/airnavx",
-            "groups": [{"name": "G", "urls": []}]})
+            "groups": [{"name": "G", "manuals": []}]})
         monkeypatch.setattr(tool, "export_category", fake_export)
         monkeypatch.setattr("sys.argv", [
             "main.py", "--server", "http://127.0.0.1:1", "--package", "p",
@@ -223,7 +224,9 @@ class TestAccessCodeLocation:
         src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
         code = "\n".join(line for line in src.splitlines()
                          if not line.lstrip().startswith("#"))
-        assert "parents[" not in code, "仍存在 parents[N] 固定上溯（配置包内会越界）"
+        # 允许 parents[1]（取服务目录），但不得用 parents[2]+ 固定上溯
+        assert "parents[2]" not in code and "parents[3]" not in code, \
+            "存在 parents[2]+ 固定上溯（配置包内会越界）"
         assert "TOOL_DIR" in code
 
     def test_candidates_cover_package_root_and_repo(self):
@@ -550,12 +553,134 @@ class TestPrintRetryStrategy:
         src = self._src()
         assert "4 if attempt == 0" in src, "首次应快速失败并 reload"
 
-    def test_passes_full_msn_to_reselect(self):
+    def test_retries_search_on_transient_failure(self):
+        """批量导出需对导航竞争等瞬时失败重试。"""
         import inspect
         import sys
 
         sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
         import main as tool
 
-        src = inspect.getsource(tool.export_category)
-        assert "full_msn=" in src, "批量导出需把机号传给重试逻辑"
+        src = inspect.getsource(tool._export_one)
+        assert "for attempt in range(2)" in src, "搜索打开缺少重试"
+        assert "search_document" in src
+
+
+class TestManualChapterValidation:
+    """章节号归一化与类型校验（2026-12 改为存章节号后新增）。
+
+    实测数据来自真实 V2500 Excel：41 条中 TASK 34 条、FIG 7 条，
+    且存在 "FIG . 72-31-12-80"（点号前有空格）这类脏格式。
+    """
+
+    @staticmethod
+    def _mod():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "src"))
+        from reqman.services import manual_chapter
+
+        return manual_chapter
+
+    def test_normalize_strips_prefix_and_spaces(self):
+        m = self._mod()
+        assert m.normalize_chapter("TASK 71-13-00-010-010-A") == "71-13-00-010-010-A"
+        assert m.normalize_chapter("FIG. 24-21-51-81B") == "24-21-51-81B"
+        assert m.normalize_chapter("FIG . 72-31-12-80") == "72-31-12-80"
+        assert m.normalize_chapter("  71-13-00-010-010-a ") == "71-13-00-010-010-A"
+
+    def test_detect_type_from_text(self):
+        m = self._mod()
+        assert m.detect_type("TASK 71-13-00-010-010-A") == "AMM"
+        assert m.detect_type("FIG. 24-21-51-81B") == "IPC"
+        assert m.detect_type("71-13-00-010-010-A") == "AMM"
+        assert m.detect_type("24-21-51-81B") == "IPC"
+        assert m.detect_type("乱码") == ""
+
+    def test_validate_rejects_wrong_format(self):
+        m = self._mod()
+        ok, _ = m.validate_chapter("71-13-00-010-010-A", "AMM")
+        assert ok
+        ok, msg = m.validate_chapter("24-21-51-81B", "AMM")
+        assert not ok and "AMM" in msg
+        ok, _ = m.validate_chapter("24-21-51-81B", "IPC")
+        assert ok
+
+    def test_search_keyword_prefixes(self):
+        m = self._mod()
+        assert m.search_keyword("71-13-00-010-010-A", "AMM") == "TASK 71-13-00-010-010-A"
+        assert m.search_keyword("24-21-51-81B", "IPC") == "FIG. 24-21-51-81B"
+
+    def test_result_matches_rejects_wrong_doc(self):
+        """首条结果必须同时含类型标识与章节号，否则视为错配。"""
+        m = self._mod()
+        assert m.result_matches(
+            "AMM 32-42-27-000-001-A - Removal of the Brake", "32-42-27-000-001-A", "AMM")
+        assert m.result_matches(
+            "IPC-MF FIG. 24-21-51-81B - IDG", "24-21-51-81B", "IPC")
+        # 截断章节号会搜到 AWM——必须拒绝
+        assert not m.result_matches(
+            "AWM 32-42-27 P 0002 - BSCU", "32-42-27-000-001-A", "AMM")
+        assert not m.result_matches(
+            "TEM Tool 98F21001004001", "21-52-41", "IPC")
+
+    def test_parse_typed_manuals_dedupes(self):
+        m = self._mod()
+        out, err, _ = m.parse_typed_manuals(
+            ["AMM", "AMM", "IPC"],
+            ["71-13-00-010-010-A", "71-13-00-010-010-A", "24-21-51-81B"],
+            ["a", "b", "c"])
+        assert not err
+        assert len(out) == 2                      # 同章节号只留一条
+        assert out[0]["type"] == "AMM"
+        assert out[1]["type"] == "IPC"
+
+    def test_parse_reports_bad_format(self):
+        m = self._mod()
+        _, err, field = m.parse_typed_manuals(["AMM"], ["乱码"], [""])
+        assert err and field == "manual_chapter"
+
+
+class TestExportAttachmentsAndResume:
+    """附件带出与断点续传（2026-12 新增）。"""
+
+    @staticmethod
+    def _main():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        return tool
+
+    def test_attachment_name_strips_comment_prefix(self):
+        tool = self._main()
+        got = tool._attachment_name("AIRLINE COMMENT - EB-A320-32-2021-005-R1")
+        assert got == "EB-A320-32-2021-005-R1"
+        got = tool._attachment_name("AIRLINE COMMENT - MT-MULT-32-2020-001R0")
+        assert got == "MT-MULT-32-2020-001R0"
+
+    def test_resume_checks_disk_before_browser(self):
+        """断点续传必须先做磁盘预检，全部已存在时不启动浏览器。"""
+        import inspect
+
+        src = inspect.getsource(self._main().export_category)
+        assert "磁盘预检" in src or "pre_skipped" in src
+        assert "待导出" in src, "缺少跳过提示"
+
+    def test_reports_written(self, tmp_path):
+        tool = self._main()
+        results = [
+            {"type": "AMM", "chapter": "71-13-00-010-010-A", "label": "手册A",
+             "file": "组/手册A.pdf", "size": 2048, "attachments": 2,
+             "status": "ok", "ms": 5000, "err": ""},
+            {"type": "IPC", "chapter": "24-21-51-81B", "label": "手册B",
+             "file": "组/手册B.pdf", "size": 0, "attachments": 0,
+             "status": "fail", "ms": 0, "err": "搜索无结果"},
+        ]
+        tool._write_reports(tmp_path, results)
+        manifest = (tmp_path / "_manifest.csv").read_text(encoding="utf-8")
+        assert manifest.startswith("\ufeff"), "manifest 需带 BOM 供 Excel 直开"
+        assert "71-13-00-010-010-A" in manifest and "附件数" in manifest
+        failed = (tmp_path / "_failed.log").read_text(encoding="utf-8")
+        assert "24-21-51-81B" in failed and "搜索无结果" in failed

@@ -152,9 +152,9 @@ class TestMatchedSnapshotCarriesManuals:
                     "remark": "", "usage_type": "必须使用"}],
             materials=[{"material_name": "M", "part_number": "M-1", "quantity": "1",
                         "remark": "", "usage_type": "必须使用"}],
-            manuals=[{"url": "http://tp3.sichuanair.com:8000/airnavx/document/A/toc?itemId=S1",
+            manuals=[{"type": "AMM", "chapter": "71-13-00-010-010-A",
                       "label": "手册1"},
-                     {"url": "http://tp3.sichuanair.com:8000/airnavx/document/B/toc?itemId=S2",
+                     {"type": "IPC", "chapter": "24-21-51-81B",
                       "label": "手册2"}],
             tools_confirmed=True, materials_confirmed=True, reminder_confirmed=True,
             card_ok=True)
@@ -191,11 +191,11 @@ class TestMatchedSnapshotCarriesManuals:
             card_service.add_card(code, "组内卡", "机体")
         set_data = card_service.add_card_set(
             "手册组", "d", "机体", card_codes=["SET-M1", "SET-M2"],
-            manuals=[{"url": "http://tp3.sichuanair.com:8000/airnavx/document/G/toc?itemId=G",
+            manuals=[{"chapter": "://tp3.sichuanair.com:8000/airnavx/document/G/toc?itemId=G",
                       "label": "组手册"}])
         # 组已保存触发同步，成员卡应继承组手册
         member = next(c for c in card_service.list_cards() if c["task_code"] == "SET-M1")
-        assert any("itemId=G" in m["url"] for m in member.get("manuals") or []), \
+        assert any("itemId=G" in m["chapter"] for m in member.get("manuals") or []), \
             "工卡组保存未同步共用手册到成员卡"
 
         # 补齐三块确认使其落入 matched，再看合并结果
@@ -208,7 +208,7 @@ class TestMatchedSnapshotCarriesManuals:
         from reqman.services.work_package_matcher import apply_match
         apply_match(package, json_store, card_service)
         item = package["matched"][0]
-        urls = [m["url"] for m in item.get("manuals") or []]
+        urls = [m["chapter"] for m in item.get("manuals") or []]
         assert any("itemId=G" in u for u in urls), "组共用手册未合并进成员卡"
         assert set_data["id"] is not None
 

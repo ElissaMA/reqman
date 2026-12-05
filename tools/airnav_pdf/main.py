@@ -11,26 +11,32 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import sys
-import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE))
+# manual_chapter 与服务器共用同一份源码：
+#   配置包内 -> 与 main.py 同目录（打包时已拷入）
+#   仓库内   -> 位于 src/reqman/services/
+_services = _HERE.parents[1] / "src" / "reqman" / "services" if len(_HERE.parents) > 1 else None
+if _services and _services.is_dir():
+    sys.path.insert(0, str(_services))
 
 from browser import (
     auto_login,
+    download_attachment,
     launch,
-    print_capture,
-    render_pdf,
+    print_document_pdf,
+    read_attachments,
+    search_document,
     select_aircraft,
     wait_task_ready,
 )
-from urlclean import clean_url, is_airnav_url
 
 # 脚本所在目录：仓库内为 tools/airnav_pdf/，配置包解压后为包根目录。
 # 不能用 parents[N] 固定上溯——配置包里 main.py 就在根目录，parents[2] 会越界。
@@ -109,6 +115,46 @@ def _unique_pdf(directory: Path, stem: str) -> Path:
         index += 1
 
 
+def _write_reports(out_dir: Path, results: list[dict]) -> None:
+    """写 _manifest.csv 与 _failed.log 到输出目录。
+
+    manifest 带 UTF-8 BOM，Excel 直接双击打开不乱码；含类型、章节号、
+    附件数、状态与耗时，便于核对与补跑。
+    """
+    header = "子文件夹\t类型\t章节号\t标题\t文件\t大小KB\t附件数\t状态\t耗时ms\t错误\n"
+    rows = []
+    for rec in results:
+        folder = str(Path(rec.get("file") or "").parent) if rec.get("file") else ""
+        folder = "" if folder in (".", "") else folder
+        rows.append("\t".join([
+            folder,
+            rec.get("type", ""),
+            rec.get("chapter", ""),
+            rec.get("label", ""),
+            rec.get("file", ""),
+            str((rec.get("size") or 0) // 1024),
+            str(rec.get("attachments") or 0),
+            rec.get("status", ""),
+            str(rec.get("ms") or 0),
+            (rec.get("err") or "").replace("\t", " ").replace("\n", " "),
+        ]))
+    (out_dir / "_manifest.csv").write_text("\ufeff" + header + "\n".join(rows), encoding="utf-8")
+
+    failed = [r for r in results if r.get("status") == "fail"]
+    if failed:
+        lines = ["类型\t章节号\t标题\t错误"]
+        for r in failed:
+            lines.append("\t".join([
+                r.get("type", ""), r.get("chapter", ""), r.get("label", ""),
+                (r.get("err") or "").replace("\t", " ").replace("\n", " "),
+            ]))
+        (out_dir / "_failed.log").write_text("\n".join(lines), encoding="utf-8")
+    else:
+        stale = out_dir / "_failed.log"
+        if stale.exists():
+            stale.unlink()
+
+
 def _fmt_duration(seconds: float) -> str:
     """时长人类可读：65s → "1 分 5 秒"。"""
     total = round(max(seconds, 0))
@@ -119,6 +165,24 @@ def _fmt_duration(seconds: float) -> str:
         return f"{minutes} 分 {secs} 秒" if secs else f"{minutes} 分"
     hours, minutes = divmod(minutes, 60)
     return f"{hours} 小时 {minutes} 分"
+
+
+def _attachment_name(tr_label: str) -> str:
+    """附件文件名：去掉 "AIRLINE COMMENT - " 前缀，保留 EB-xxx / MT-xxx 编号。
+
+    例：'AIRLINE COMMENT - EB-A320-32-2021-005-R1' -> 'EB-A320-32-2021-005-R1'
+    """
+    text = str(tr_label or "").strip()
+    for prefix in ("AIRLINE COMMENT - ", "AIRLINE COMMENT-", "AIRLINE COMMENT -"):
+        if text.upper().startswith(prefix.upper()):
+            text = text[len(prefix):].strip()
+            break
+    return safe_segment(text or "附件", limit=120)
+
+
+def print_pdf(page, pdf_path) -> None:
+    """把当前文档页打印成 PDF（浏览器原生打印通道）。"""
+    print_document_pdf(page, pdf_path)
 
 
 def pdf_stem(label: str, url: str, index: int) -> str:
@@ -170,82 +234,221 @@ def get_access_code() -> str:
     )
 
 
-def export_category(worklist: dict, out_dir: Path, headed: bool = False,
-                    airnav_base: str = "") -> tuple[int, int, list[str], list[float]]:
-    """逐 URL 导出 PDF，返回 (成功数, 失败数, 失败明细, 各份耗时秒)。
+def _export_one(page, base_url: str, group_dir: Path, entry: dict,
+                index: int, force: bool, scratch: str) -> dict:
+    """导出一份手册（含其 EB/MT 附件），返回结果记录。
 
-    airnav_base 为 AirNavX 站点根地址（由服务器下发或命令行指定）；
-    登录必须走该入口拿会话 Cookie —— 直接打开文档 URL 同样会被 Access code 拦截。
+    断点续传：手册 PDF 已存在且非空则跳过（除非 force）。
+    附件跟随手册一起导出，放在「{标题}_附件/」子目录。
+    """
+    manual_type = str(entry.get("type") or "").strip().upper()
+    chapter = str(entry.get("chapter") or "").strip()
+    label = str(entry.get("label") or "").strip()
+    stem = safe_segment(label or chapter or f"manual_{index:02d}", limit=80)
+    # 断点续传：先看默认文件名是否已存在（存在即视为已导出，不另建 _2）
+    existing = group_dir / f"{stem}.pdf"
+    if not force and existing.exists() and existing.stat().st_size > 0:
+        return {
+            "type": manual_type, "chapter": chapter, "label": label,
+            "file": str(existing.relative_to(group_dir.parent)),
+            "size": existing.stat().st_size, "attachments": 0,
+            "status": "skip", "ms": 0, "err": "",
+        }
+    pdf_path = _unique_pdf(group_dir, stem)
+
+    record = {
+        "type": manual_type, "chapter": chapter, "label": label,
+        "file": str(pdf_path.relative_to(group_dir.parent)),
+        "size": 0, "attachments": 0, "status": "fail", "ms": 0, "err": "",
+    }
+    t0 = time.monotonic()
+
+
+    from manual_chapter import search_keyword
+    keyword = search_keyword(chapter, manual_type)
+
+    try:
+        # 导航偶尔因页面状态竞争失败（ERR_ABORTED 等），重试 2 次即可
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                search_document(page, base_url, keyword, manual_type, chapter)
+                if wait_task_ready(page, 45000):
+                    last_exc = None
+                    break
+                last_exc = RuntimeError("文档页未就绪")
+            except Exception as exc:  # noqa: BLE001 - 瞬时失败，重试
+                last_exc = exc
+            if attempt == 0:
+                page.wait_for_timeout(1500)
+        if last_exc is not None:
+            raise last_exc
+        print_pdf(page, pdf_path)
+        size = pdf_path.stat().st_size if pdf_path.exists() else 0
+        if size <= 0:
+            raise RuntimeError("PDF 为空")
+        record.update(size=size, status="ok")
+
+        # 附件跟随导出
+        attachments = read_attachments(page)
+        if attachments:
+            attach_dir = group_dir / f"{stem}_附件"
+            attach_dir.mkdir(parents=True, exist_ok=True)
+            ok_count = 0
+            for att in attachments:
+                name = _attachment_name(att.get("trLabel") or att.get("trId") or "附件")
+                dest = _unique_pdf(attach_dir, name)
+                if not force and dest.exists() and dest.stat().st_size > 0:
+                    ok_count += 1
+                    continue
+                try:
+                    download_attachment(page, att["trId"], dest)
+                    ok_count += 1
+                    # 下载后页面跳到附件页，需回到文档页继续下一个附件
+                    search_document(page, base_url, keyword, manual_type, chapter)
+                    wait_task_ready(page, 30000)
+                except Exception as exc:  # noqa: BLE001 - 单个附件失败不影响手册
+                    record["err"] += f"附件 {name} 失败: {str(exc)[:60]}; "
+            record["attachments"] = ok_count
+    except Exception as exc:  # noqa: BLE001 - 单份失败继续下一份
+        record["err"] = (record["err"] + str(exc))[:200]
+    record["ms"] = int((time.monotonic() - t0) * 1000)
+    return record
+
+
+def _worker(worker_id: int, tasks: list[tuple[Path, dict, int]], airnav_base: str,
+            code: str, aircraft: tuple[str, str, str], headed: bool, force: bool,
+            out_dir: Path, results: list[dict], lock) -> None:
+    """一个工作线程：独立 Playwright + 浏览器，按切片处理任务。
+
+    Playwright 同步 API 不是线程安全的，因此每个线程必须持有自己的
+    playwright 实例；共享 context 会在并发导航时抛 ERR_ABORTED。
+    """
+    from playwright.sync_api import sync_playwright
+
+    msn, reg, fsn = aircraft
+    with sync_playwright() as pw:
+        browser = launch(pw, headed=headed)
+        context = browser.new_context(viewport={"width": 1600, "height": 1000})
+        try:
+            page = context.new_page()
+            auto_login(page, airnav_base, code)
+            # 整个流程从搜索页开始：该页既可选机，也是检索入口
+            page.goto(airnav_base.rstrip("/") + "/search/text", wait_until="domcontentloaded")
+            page.wait_for_timeout(2500)
+            select_aircraft(page, msn, reg, fsn)
+            print(f">> [w{worker_id}] 已就绪（{len(tasks)} 份）", flush=True)
+
+            for group_dir, entry, index in tasks:
+                tag = f"[w{worker_id}] {group_dir.name} / {entry.get('label') or entry.get('chapter')}"
+                try:
+                    rec = _export_one(page, airnav_base, group_dir, entry, index, force, "")
+                except Exception as exc:  # noqa: BLE001 - 单份异常不影响整体
+                    rec = {"type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
+                           "label": entry.get("label", ""), "file": "", "size": 0,
+                           "attachments": 0, "status": "fail", "ms": 0, "err": str(exc)[:200]}
+                if rec["status"] == "ok":
+                    extra = f" +{rec['attachments']} 附件" if rec["attachments"] else ""
+                    print(f"   {tag} -> {rec['file']} ({rec['size'] // 1024} KB{extra}) "
+                          f"{rec['ms'] // 1000}s", flush=True)
+                elif rec["status"] == "skip":
+                    print(f"   {tag} · 已存在跳过", flush=True)
+                else:
+                    print(f"   {tag} 失败：{rec['err'][:80]}", flush=True)
+                # 回到搜索页，为下一份做准备（附件下载后页面已跳到别处）
+                try:
+                    page.goto(airnav_base.rstrip("/") + "/search/text",
+                              wait_until="domcontentloaded")
+                    page.wait_for_timeout(1200)
+                except Exception as exc:  # noqa: BLE001 - 下一份会重新导航
+                    print(f"   [w{worker_id}] 回搜索页失败（下一份会重试）：{str(exc)[:60]}",
+                          flush=True)
+                with lock:
+                    results.append(rec)
+        finally:
+            context.close()
+            browser.close()
+
+
+def export_category(worklist: dict, out_dir: Path, headed: bool = False,
+                    airnav_base: str = "", concurrency: int = 3,
+                    force: bool = False) -> tuple[list[dict], list[str], float]:
+    """按章节号并发导出参考手册，返回 (结果记录, 致命错误, 总耗时)。
+
+    并发实现：每个线程持有独立 Playwright 与浏览器（同步 API 非线程安全），
+    任务按轮转切分到各线程，互不干扰。
+    附件：每份手册的 EB/MT 附件自动带出到「{标题}_附件/」子目录。
     """
     reg, msn, fsn = worklist.get("reg", ""), worklist.get("msn", ""), worklist.get("fsn", "")
     if not (reg and msn and fsn):
         raise SystemExit(f"飞机信息不完整（reg={reg} msn={msn} fsn={fsn}），请先在 ReqMan 飞机库补全 MSN/FSN")
 
     code = get_access_code()
-    success = failed = 0
-    errors: list[str] = []
-    scratch = tempfile.mkdtemp(prefix="airnav_manuals_")
+    started = time.monotonic()
 
-    from playwright.sync_api import sync_playwright
+    tasks: list[tuple[Path, dict, int]] = []
+    for group in worklist["groups"]:
+        group_dir = out_dir / safe_segment(group.get("name") or "未命名", limit=80)
+        group_dir.mkdir(parents=True, exist_ok=True)
+        for index, entry in enumerate(group.get("manuals") or [], 1):
+            tasks.append((group_dir, entry, index))
 
-    with sync_playwright() as pw:
-        browser = launch(pw, headed=headed)
-        context = browser.new_context(viewport={"width": 1440, "height": 900})
-        page = context.new_page()
-        try:
-            auto_login(page, airnav_base, code)
-            print(f">> 登录完成，目标飞机 {reg}（MSN {msn} / FSN {fsn}）", flush=True)
+    total = len(tasks)
+    if total == 0:
+        return [], [], 0.0
+    # 磁盘预检：已导出的先归类，避免无谓启动浏览器（断点续传的主要收益）
+    if not force:
+        pending: list[tuple[Path, dict, int]] = []
+        pre_skipped: list[dict] = []
+        for group_dir, entry, index in tasks:
+            label = str(entry.get("label") or "").strip()
+            chapter = str(entry.get("chapter") or "").strip()
+            stem = safe_segment(label or chapter or f"manual_{index:02d}", limit=80)
+            existing = group_dir / f"{stem}.pdf"
+            if existing.exists() and existing.stat().st_size > 0:
+                pre_skipped.append({
+                    "type": entry.get("type", ""), "chapter": chapter, "label": label,
+                    "file": str(existing.relative_to(out_dir)),
+                    "size": existing.stat().st_size, "attachments": 0,
+                    "status": "skip", "ms": 0, "err": "",
+                })
+            else:
+                pending.append((group_dir, entry, index))
+        if pre_skipped:
+            print(f">> {len(pre_skipped)} 份已存在，跳过；待导出 {len(pending)} 份", flush=True)
+        tasks = pending
+        total = len(tasks)
+        if total == 0:
+            return pre_skipped, [], time.monotonic() - started
+    else:
+        pre_skipped = []
 
-            groups = worklist["groups"]
-            total = sum(len(g.get("manuals") or g.get("urls") or []) for g in groups)
-            done = 0
-            timings: list[float] = []
-            for group in groups:
-                # 文件夹名：独立工卡用中文 task_name，工卡组用组名
-                group_dir = out_dir / safe_segment(group.get("name") or "未命名", limit=80)
-                group_dir.mkdir(parents=True, exist_ok=True)
-                entries = group.get("manuals") or [{"url": u, "label": ""} for u in group.get("urls") or []]
-                for index, entry in enumerate(entries, 1):
-                    raw_url = entry.get("url") if isinstance(entry, dict) else str(entry)
-                    label_text = entry.get("label", "") if isinstance(entry, dict) else ""
-                    done += 1
-                    tag = f"[{done}/{total}] {group.get('name', '')} #{index}"
-                    if not is_airnav_url(raw_url):
-                        failed += 1
-                        errors.append(f"{tag}：非 AirNavX 地址")
-                        print(f"   {tag} 跳过：非 AirNavX 地址", flush=True)
-                        continue
-                    url = clean_url(raw_url)
-                    t_one = time.monotonic()
-                    try:
-                        page.goto(url, wait_until="domcontentloaded")
-                        if not wait_task_ready(page):
-                            raise RuntimeError("页面未就绪")
-                        select_aircraft(page, msn, reg, fsn)
-                        html = print_capture(page, airnav_base + "/",
-                                             full_msn=(msn, reg, fsn))
-                        target = _unique_pdf(group_dir, pdf_stem(label_text, raw_url, index))
-                        size = render_pdf(html, target, scratch)
-                        success += 1
-                        timings.append(time.monotonic() - t_one)
-                        print(f"   {tag} -> {target.name} ({size // 1024} KB) "
-                              f"{timings[-1]:.0f}s", flush=True)
-                    except SystemExit as exc:
-                        # 适用性校验失败、凭据缺失等致命错误：立即中止，
-                        # 不能当成单页失败继续（否则每页都会失败且用户看不到根因）
-                        errors.append(f"{tag}：{exc}")
-                        print(f"   {tag} 致命错误，中止导出：{exc}", flush=True)
-                        raise
-                    except (RuntimeError, OSError) as exc:
-                        failed += 1
-                        errors.append(f"{tag}：{exc}")
-                        print(f"   {tag} 失败：{exc}", flush=True)
-        finally:
-            context.close()
-            browser.close()
-            shutil.rmtree(scratch, ignore_errors=True)
+    workers = max(1, min(concurrency, total))
+    print(f">> 任务 {total} 份，并发 {workers}", flush=True)
 
-    return success, failed, errors, timings
+    # 轮转切分，尽量均衡
+    slices: list[list[tuple[Path, dict, int]]] = [[] for _ in range(workers)]
+    for i, task in enumerate(tasks):
+        slices[i % workers].append(task)
+
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    results: list[dict] = []
+    lock = threading.Lock()
+    fatal: list[str] = []
+    aircraft = (msn, reg, fsn)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(_worker, wid + 1, slices[wid], airnav_base, code, aircraft,
+                        headed, force, out_dir, results, lock)
+            for wid in range(workers)
+        ]
+        for fut in futures:
+            fut.result()
+
+    return pre_skipped + results, fatal, time.monotonic() - started
 
 
 def parse_protocol_url(raw: str) -> dict:
@@ -276,6 +479,10 @@ def main() -> int:
     parser.add_argument("--out", default="", help="输出根目录（默认桌面）")
     parser.add_argument("--airnav-base", default="",
                         help="AirNavX 站点根地址（默认用服务器下发值，仅手工调试时才需指定）")
+    parser.add_argument("--concurrency", type=int, default=3,
+                        help="并发数（默认 3；机器或网络较弱可设 1-2）")
+    parser.add_argument("--force", action="store_true",
+                        help="强制重下已存在的 PDF（默认跳过，实现断点续传）")
     parser.add_argument("--headed", action="store_true", help="有头调试")
     args = parser.parse_args()
 
@@ -297,6 +504,7 @@ def main() -> int:
     out_root.mkdir(parents=True, exist_ok=True)
     # 直接输出文件夹（不打包 ZIP）：同名已存在则加时间后缀，不覆盖旧结果
     out_dir = _unique_dir(out_root / stem)
+    out_dir.mkdir(parents=True, exist_ok=True)
     total = sum(len(g.get("manuals") or g.get("urls") or []) for g in worklist["groups"])
 
     print("=" * 60)
@@ -308,24 +516,32 @@ def main() -> int:
     print(f"  输出   : {out_dir.name}")
     print("=" * 60)
 
-    started = time.monotonic()
-    success, failed, errors, _timings = export_category(
-        worklist, out_dir, headed=args.headed, airnav_base=airnav_base)
-    elapsed = time.monotonic() - started
+    results, _fatal, elapsed = export_category(
+        worklist, out_dir, headed=args.headed, airnav_base=airnav_base,
+        concurrency=args.concurrency, force=args.force)
+
+    success = sum(1 for r in results if r["status"] == "ok")
+    skipped = sum(1 for r in results if r["status"] == "skip")
+    failed = sum(1 for r in results if r["status"] == "fail")
+    attachments = sum(r.get("attachments") or 0 for r in results)
+    errors = [f"{r['label'] or r['chapter']}：{r['err']}" for r in results
+              if r["status"] == "fail" and r.get("err")]
+    _write_reports(out_dir, results)
 
     print()
     print("=" * 60)
-    if success:
-        print(f">> 完成：成功 {success}，失败 {failed}")
+    if success or skipped:
+        print(f">> 完成：成功 {success}，跳过 {skipped}，失败 {failed}")
         print(f">> 输出目录：{out_dir}")
     else:
         print(f">> 全部失败（{failed} 个），未生成任何手册")
-
-    # 统计：数量 / 总用时 / 平均用时（平均按成功份数，失败不计入以免拉偏）
-    print(f">> 手册数量：{success} 份")
+    print(f">> 手册数量：{success + skipped} 份"
+          + (f"（其中附件 {attachments} 份）" if attachments else ""))
     print(f">> 总用时：{_fmt_duration(elapsed)}")
     if success:
         print(f">> 平均用时：{_fmt_duration(elapsed / success)}/份")
+    if failed:
+        print(f">> 失败清单：{out_dir / '_failed.log'}")
     print("=" * 60)
 
     if errors:
