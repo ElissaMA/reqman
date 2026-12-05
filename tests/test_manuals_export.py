@@ -273,38 +273,29 @@ class TestManualPageCompatibility:
     """
 
     @staticmethod
-    def _ready_js():
+    def _mod():
         import sys
 
         sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
         import browser as mod
 
-        return mod.READY_JS, mod.CLICK_PRINT_JS, mod.CLICK_DISCLAIMER_JS
+        return mod
 
     def test_ready_js_accepts_figure_pages(self):
         """就绪判据不能只认 `TASK xx-xx`：插图页编号形如 Figure 21-52-23-…"""
-        ready, _, _ = self._ready_js()
+        ready = self._mod().READY_JS
         assert "Figure" in ready, "插图页（SHEET/IPC）会被误判未就绪"
         assert "hasBody" in ready, "缺少正文长度下限，登录页可能误判就绪"
 
-    def test_print_button_excludes_ng_hide(self):
-        """Print 按钮常驻 DOM，不可用时带 ng-hide：必须排除否则点击无效。"""
-        _, click, _ = self._ready_js()
-        assert "ng-hide" in click
-        assert "offsetParent" in click, "仅靠 display/visibility 无法排除被 Angular 隐藏的按钮"
-
-    def test_disclaimer_click_returns_outside_loop(self):
-        """免责声明按钮查找的 return 必须在循环外。
-
-        原实现把 `return false` 写在 for 内，第一个不匹配的按钮就会中断查找，
-        导致只含一个 PRINT 按钮的对话框也可能点不到。
-        """
-        _, _, disclaimer = self._ready_js()
-        body = disclaimer.split("=>", 1)[1]
-        loop_start = body.index("for (")
-        # 循环体必须整体闭合后才允许 return false
-        assert body.rindex("return false") > body.index("}") , "return false 疑似仍在循环内"
-        assert "return true" in body and loop_start < body.index("return true")
+    def test_native_print_channel_used(self):
+        """2026-12 起改用浏览器原生打印（popup.pdf），不再打桩捕获 window.open。"""
+        mod = self._mod()
+        src = __import__("inspect").getsource(mod.print_document_pdf)
+        assert "expect_popup" in src, "应通过 popup 事件接收打印窗口"
+        assert "pdf(" in src, "应对 popup 调用 pdf()"
+        # 旧的打桩捕获层已移除
+        assert not hasattr(mod, "print_capture"), "旧捕获函数应已删除"
+        assert not hasattr(mod, "INLINE_JS"), "旧图片内联层应已删除"
 
     def test_no_manual_menu_click(self):
         """不得臆造「Direct Print 下拉菜单」：ENABLE_PDF_BASKET=false 时无此交互。"""
@@ -358,45 +349,6 @@ class TestOutputFolderOnly:
         assert not hasattr(tool, "make_zip")
         assert not hasattr(tool, "pdf_name_from_url"), "已由 pdf_stem（用备注命名）替代"
 
-
-class TestInlineResources:
-    """打印捕获必须内联全部外部资源，否则 PDF 里图片全丢（2026-11 实测）。"""
-
-    @staticmethod
-    def _mod():
-        import sys
-
-        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
-        import browser as mod
-
-        return mod
-
-    def test_inline_js_handles_all_resource_kinds(self):
-        """内联需覆盖 img/CSS/@import/字体/srcset/script，缺一即内容不全。"""
-        js = self._mod().INLINE_JS
-        for token in ("img, source, input[type=\"image\"]", "link[rel~=\"stylesheet\" i]",
-                      "@import", "url(", "srcset", "script[src]"):
-            assert token in js, f"INLINE_JS 未处理 {token}"
-
-    def test_inline_js_embeds_as_data_uri(self):
-        js = self._mod().INLINE_JS
-        assert "data:" in js and "base64" in js
-        assert "sniffMime" in js, "需按字节头嗅探 MIME，否则图片类型错"
-
-    def test_print_capture_calls_inline(self):
-        import inspect
-
-        src = inspect.getsource(self._mod().print_capture)
-        assert "inline_resources" in src, "捕获后未执行内联"
-        assert "base_url" in src, "内联需 base_url 解析相对路径"
-
-    def test_inline_failure_does_not_break_export(self):
-        """内联异常时退回原始 HTML，保证仍能出 PDF（内容可能缺图但不失败）。"""
-        import inspect
-
-        src = inspect.getsource(self._mod().inline_resources)
-        assert "except Exception" in src
-        assert "return raw_html" in src
 
 
 class TestOutputNaming:
@@ -530,28 +482,8 @@ class TestBatchScriptsAsciiOnly:
         assert "[NOTICE]" in bat or "[ERROR]" in bat
 
 
-class TestPrintRetryStrategy:
-    """打印重试策略：首次失败必须 reload（坏页面上重试无效）。"""
-
-    @staticmethod
-    def _src():
-        import inspect
-        import sys
-
-        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
-        import browser as mod
-
-        return inspect.getsource(mod.print_capture)
-
-    def test_reloads_after_failure(self):
-        src = self._src()
-        assert "page.reload()" in src, "失败后必须 reload，否则在坏页面上空转"
-        assert "full_msn" in src, "reload 后需重新选机以保持适用性"
-
-    def test_first_attempt_short_window(self):
-        """首次等待窗口要短，避免白等 20s。"""
-        src = self._src()
-        assert "4 if attempt == 0" in src, "首次应快速失败并 reload"
+class TestSearchRetryStrategy:
+    """检索重试与导出通道（2026-12 改用原生打印后）。"""
 
     def test_retries_search_on_transient_failure(self):
         """批量导出需对导航竞争等瞬时失败重试。"""

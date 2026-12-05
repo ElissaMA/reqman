@@ -173,16 +173,11 @@ def _attachment_name(tr_label: str) -> str:
     例：'AIRLINE COMMENT - EB-A320-32-2021-005-R1' -> 'EB-A320-32-2021-005-R1'
     """
     text = str(tr_label or "").strip()
-    for prefix in ("AIRLINE COMMENT - ", "AIRLINE COMMENT-", "AIRLINE COMMENT -"):
+    for prefix in ("AIRLINE COMMENT - ", "AIRLINE COMMENT-"):
         if text.upper().startswith(prefix.upper()):
             text = text[len(prefix):].strip()
             break
     return safe_segment(text or "附件", limit=120)
-
-
-def print_pdf(page, pdf_path) -> None:
-    """把当前文档页打印成 PDF（浏览器原生打印通道）。"""
-    print_document_pdf(page, pdf_path)
 
 
 def pdf_stem(label: str, url: str, index: int) -> str:
@@ -235,7 +230,7 @@ def get_access_code() -> str:
 
 
 def _export_one(page, base_url: str, group_dir: Path, entry: dict,
-                index: int, force: bool, scratch: str) -> dict:
+                index: int, force: bool) -> dict:
     """导出一份手册（含其 EB/MT 附件），返回结果记录。
 
     断点续传：手册 PDF 已存在且非空则跳过（除非 force）。
@@ -283,7 +278,7 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
                 page.wait_for_timeout(1500)
         if last_exc is not None:
             raise last_exc
-        print_pdf(page, pdf_path)
+        print_document_pdf(page, pdf_path)
         size = pdf_path.stat().st_size if pdf_path.exists() else 0
         if size <= 0:
             raise RuntimeError("PDF 为空")
@@ -297,10 +292,13 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
             ok_count = 0
             for att in attachments:
                 name = _attachment_name(att.get("trLabel") or att.get("trId") or "附件")
-                dest = _unique_pdf(attach_dir, name)
-                if not force and dest.exists() and dest.stat().st_size > 0:
+                # 断点续传：先看默认文件名是否存在。不能先调 _unique_pdf——
+                # 它「存在则改名 _2」，返回的路径必然不存在，跳过分支永远不触发。
+                existing_att = attach_dir / f"{name}.pdf"
+                if not force and existing_att.exists() and existing_att.stat().st_size > 0:
                     ok_count += 1
                     continue
+                dest = _unique_pdf(attach_dir, name)
                 try:
                     download_attachment(page, att["trId"], dest)
                     ok_count += 1
@@ -316,7 +314,7 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
     return record
 
 
-def _worker(worker_id: int, tasks: list[tuple[Path, dict, int]], airnav_base: str,
+def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_base: str,
             code: str, aircraft: tuple[str, str, str], headed: bool, force: bool,
             out_dir: Path, results: list[dict], lock) -> None:
     """一个工作线程：独立 Playwright + 浏览器，按切片处理任务。
@@ -339,14 +337,15 @@ def _worker(worker_id: int, tasks: list[tuple[Path, dict, int]], airnav_base: st
             select_aircraft(page, msn, reg, fsn)
             print(f">> [w{worker_id}] 已就绪（{len(tasks)} 份）", flush=True)
 
-            for group_dir, entry, index in tasks:
+            for group_dir, entry, index, seq in tasks:
                 tag = f"[w{worker_id}] {group_dir.name} / {entry.get('label') or entry.get('chapter')}"
                 try:
-                    rec = _export_one(page, airnav_base, group_dir, entry, index, force, "")
+                    rec = _export_one(page, airnav_base, group_dir, entry, index, force)
                 except Exception as exc:  # noqa: BLE001 - 单份异常不影响整体
                     rec = {"type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
                            "label": entry.get("label", ""), "file": "", "size": 0,
                            "attachments": 0, "status": "fail", "ms": 0, "err": str(exc)[:200]}
+                rec["_seq"] = seq
                 if rec["status"] == "ok":
                     extra = f" +{rec['attachments']} 附件" if rec["attachments"] else ""
                     print(f"   {tag} -> {rec['file']} ({rec['size'] // 1024} KB{extra}) "
@@ -386,21 +385,22 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
     code = get_access_code()
     started = time.monotonic()
 
-    tasks: list[tuple[Path, dict, int]] = []
+    tasks: list[tuple[Path, dict, int, int]] = []
     for group in worklist["groups"]:
         group_dir = out_dir / safe_segment(group.get("name") or "未命名", limit=80)
         group_dir.mkdir(parents=True, exist_ok=True)
         for index, entry in enumerate(group.get("manuals") or [], 1):
-            tasks.append((group_dir, entry, index))
+            # 末位为全局序号：并发完成顺序不定，靠它还原稳定行序
+            tasks.append((group_dir, entry, index, len(tasks)))
 
     total = len(tasks)
     if total == 0:
         return [], [], 0.0
     # 磁盘预检：已导出的先归类，避免无谓启动浏览器（断点续传的主要收益）
     if not force:
-        pending: list[tuple[Path, dict, int]] = []
+        pending: list[tuple[Path, dict, int, int]] = []
         pre_skipped: list[dict] = []
-        for group_dir, entry, index in tasks:
+        for group_dir, entry, index, seq in tasks:
             label = str(entry.get("label") or "").strip()
             chapter = str(entry.get("chapter") or "").strip()
             stem = safe_segment(label or chapter or f"manual_{index:02d}", limit=80)
@@ -410,10 +410,10 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
                     "type": entry.get("type", ""), "chapter": chapter, "label": label,
                     "file": str(existing.relative_to(out_dir)),
                     "size": existing.stat().st_size, "attachments": 0,
-                    "status": "skip", "ms": 0, "err": "",
+                    "status": "skip", "ms": 0, "err": "", "_seq": seq,
                 })
             else:
-                pending.append((group_dir, entry, index))
+                pending.append((group_dir, entry, index, seq))
         if pre_skipped:
             print(f">> {len(pre_skipped)} 份已存在，跳过；待导出 {len(pending)} 份", flush=True)
         tasks = pending
@@ -427,7 +427,7 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
     print(f">> 任务 {total} 份，并发 {workers}", flush=True)
 
     # 轮转切分，尽量均衡
-    slices: list[list[tuple[Path, dict, int]]] = [[] for _ in range(workers)]
+    slices: list[list[tuple[Path, dict, int, int]]] = [[] for _ in range(workers)]
     for i, task in enumerate(tasks):
         slices[i % workers].append(task)
 
@@ -448,7 +448,10 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
         for fut in futures:
             fut.result()
 
-    return pre_skipped + results, fatal, time.monotonic() - started
+    # 按任务序号还原稳定行序，便于两次结果对比
+    merged = pre_skipped + results
+    merged.sort(key=lambda r: r.get("_seq", 0))
+    return merged, fatal, time.monotonic() - started
 
 
 def parse_protocol_url(raw: str) -> dict:

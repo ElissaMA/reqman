@@ -665,3 +665,36 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) window.amroCheckNow(); });
     onReady(initGlobal);
 }());
+
+/**
+ * 参考手册类型切换：同步章节号输入框的 pattern / placeholder / title。
+ * 后端在 helpers.py 注入 manual_pattern / manual_placeholder / manual_hint，
+ * 这里从当前输入框已有的属性无法反推另一种类型，故由模板渲染时内联一份映射。
+ */
+// 与后端 reqman/services/manual_chapter.py 的 HTML_PATTERN / TYPE_HINT 同源，改动需同步
+var REQMAN_MANUAL_META = {
+    AMM: {
+        pattern: '\\d{2}-\\d{2}-\\d{2}-\\d{3}-\\d{3}-[A-Za-z]',
+        placeholder: '例如 71-13-00-010-010-A',
+        hint: '格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A'
+    },
+    IPC: {
+        pattern: '\\d{2}-\\d{2}-\\d{2}-\\d{2}[A-Za-z]?',
+        placeholder: '例如 24-21-51-81B',
+        hint: '格式：NN-NN-NN-NN[A]，如 24-21-51-81B'
+    }
+};
+
+window.reqmanSyncManualPattern = function (selectEl) {
+    var row = selectEl && selectEl.closest('tr');
+    if (!row) return;
+    var input = row.querySelector('input[name="manual_chapter[]"]');
+    if (!input) return;
+    var type = (selectEl.value || 'AMM').toUpperCase();
+    var meta = REQMAN_MANUAL_META[type] || REQMAN_MANUAL_META.AMM;
+    if (meta.pattern) input.setAttribute('pattern', meta.pattern);
+    if (meta.placeholder) input.setAttribute('placeholder', meta.placeholder);
+    if (meta.hint) input.setAttribute('title', meta.hint);
+    // 切换后旧值可能不符新格式，即时提示而非静默
+    input.reportValidity();
+};

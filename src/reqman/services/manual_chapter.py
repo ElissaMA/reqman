@@ -33,14 +33,22 @@ TYPE_PLACEHOLDER = {
     TYPE_AMM: "例如 71-13-00-010-010-A",
     TYPE_IPC: "例如 24-21-51-81B",
 }
+# HTML pattern 属性用的正则（去掉 Python 的锚点写法，浏览器自带整串匹配）
+# 与 _AMM_RE / _IPC_RE 必须同步，否则前端放行而后端拒绝。
+HTML_PATTERN = {
+    TYPE_AMM: r"\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Za-z]",
+    TYPE_IPC: r"\d{2}-\d{2}-\d{2}-\d{2}[A-Za-z]?",
+}
+# 前端提示文案
+TYPE_HINT = {
+    TYPE_AMM: "格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A",
+    TYPE_IPC: "格式：NN-NN-NN-NN[A]，如 24-21-51-81B",
+}
 
 # AMM：NN-NN-NN-NNN-NNN-X
 _AMM_RE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Z]$")
 # IPC：NN-NN-NN-NN[A]（末段字母可选）
 _IPC_RE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{2}[A-Z]?$")
-# 从任意输入中提取「像章节号」的片段（宽松，用于剥前缀与容错）
-_LOOSE_TOKEN_RE = re.compile(r"\d[\dA-Z-]*\d[A-Z]?", re.IGNORECASE)
-
 
 def normalize_chapter(raw: str) -> str:
     """把用户输入归一化为纯章节号（不含 TASK/FIG 前缀）。

@@ -187,11 +187,22 @@
 {% endmacro %}
 
 
-{% macro manual_row(manual_type, chapter, label, editable=true, show_delete=true) %}
+{% macro manual_row(manual_type, chapter, label, editable=true, show_delete=true,
+                       patterns=none, hints=none, placeholders=none) %}
+{% set _patterns = patterns or {
+     'AMM': '\\d{2}-\\d{2}-\\d{2}-\\d{3}-\\d{3}-[A-Za-z]',
+     'IPC': '\\d{2}-\\d{2}-\\d{2}-\\d{2}[A-Za-z]?'} %}
+{% set _hints = hints or {
+     'AMM': '格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A',
+     'IPC': '格式：NN-NN-NN-NN[A]，如 24-21-51-81B'} %}
+{% set _placeholders = placeholders or {
+     'AMM': '例如 71-13-00-010-010-A',
+     'IPC': '例如 24-21-51-81B'} %}
 <tr>
     <td>
         {% if editable %}
-        <select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型">
+        <select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型"
+                onchange="reqmanSyncManualPattern(this)">
             <option value="AMM" {{ 'selected' if manual_type == 'AMM' }}>AMM</option>
             <option value="IPC" {{ 'selected' if manual_type == 'IPC' }}>IPC</option>
         </select>
@@ -202,7 +213,11 @@
     <td>
         {% if editable %}
         <input type="text" class="form-control form-control-sm" name="manual_chapter[]"
-               value="{{ chapter }}" placeholder="71-13-00-010-010-A 或 24-21-51-81B">
+               value="{{ chapter }}"
+               placeholder="{{ _placeholders.get(manual_type or 'AMM', '') }}"
+               pattern="{{ _patterns.get(manual_type or 'AMM', '') }}"
+               title="{{ _hints.get(manual_type or 'AMM', '') }}"
+               oninput="this.reportValidity()">
         {% else %}
         <code>{{ chapter or '-' }}</code>
         {% endif %}
