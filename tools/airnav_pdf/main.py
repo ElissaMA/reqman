@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -102,17 +104,42 @@ def _unique_dir(path: Path) -> Path:
     return path.with_name(f"{path.name}_{time.strftime('%H%M%S')}")
 
 
+# 并发去重：_unique_pdf 的「查重 + 占位」必须在同一把锁内完成。
+# 否则两个线程会同时判定「文件不存在」并返回同一路径，后写的静默覆盖先写的
+# （实测：同组两份不同章节号但标题相同的手册，并发导出只留下 1 个文件，
+#   而进度日志显示两条都成功，用户无法察觉漏了一份）。
+_pdf_name_lock = threading.Lock()
+_pdf_names_reserved: set[Path] = set()
+
+
+def _reset_pdf_name_reservations() -> None:
+    """每批导出开始前清空占位表，避免长驻进程累积误判。"""
+    with _pdf_name_lock:
+        _pdf_names_reserved.clear()
+
+
 def _unique_pdf(directory: Path, stem: str) -> Path:
-    """同目录同名 PDF 去重：加 _2、_3 后缀。"""
-    candidate = directory / f"{stem}.pdf"
-    if not candidate.exists():
-        return candidate
-    index = 2
-    while True:
-        candidate = directory / f"{stem}_{index}.pdf"
-        if not candidate.exists():
-            return candidate
-        index += 1
+    """同目录同名 PDF 去重：加 _2、_3 后缀。线程安全。"""
+    with _pdf_name_lock:
+        index = 1
+        while True:
+            name = f"{stem}.pdf" if index == 1 else f"{stem}_{index}.pdf"
+            candidate = directory / name
+            if candidate not in _pdf_names_reserved and not candidate.exists():
+                _pdf_names_reserved.add(candidate)
+                return candidate
+            index += 1
+
+
+def _purge_existing(directory: Path, stem: str) -> None:
+    """--force 重下前清掉同名旧产物，避免留下 _2/_3 副本让用户难以判断。
+
+    严格限定 stem 本身与「stem_数字」两种形态，不会误删其他手册。
+    """
+    pattern = re.compile(rf"{re.escape(stem)}(_\d+)?$")
+    for path in directory.glob(f"{stem}*.pdf"):
+        if pattern.fullmatch(path.stem):
+            path.unlink(missing_ok=True)
 
 
 def _write_reports(out_dir: Path, results: list[dict]) -> None:
@@ -121,7 +148,8 @@ def _write_reports(out_dir: Path, results: list[dict]) -> None:
     manifest 带 UTF-8 BOM，Excel 直接双击打开不乱码；含类型、章节号、
     附件数、状态与耗时，便于核对与补跑。
     """
-    header = "子文件夹\t类型\t章节号\t标题\t文件\t大小KB\t附件数\t状态\t耗时ms\t错误\n"
+    header = ("子文件夹\t类型\t章节号\t标题\t文件\t大小KB\t附件数\t附件文件"
+              "\t状态\t耗时ms\t错误\n")
     rows = []
     for rec in results:
         folder = str(Path(rec.get("file") or "").parent) if rec.get("file") else ""
@@ -134,6 +162,7 @@ def _write_reports(out_dir: Path, results: list[dict]) -> None:
             rec.get("file", ""),
             str((rec.get("size") or 0) // 1024),
             str(rec.get("attachments") or 0),
+            " ; ".join(rec.get("attachment_files") or []),
             rec.get("status", ""),
             str(rec.get("ms") or 0),
             (rec.get("err") or "").replace("\t", " ").replace("\n", " "),
@@ -249,12 +278,15 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
             "size": existing.stat().st_size, "attachments": 0,
             "status": "skip", "ms": 0, "err": "",
         }
+    if force:
+        _purge_existing(group_dir, stem)
     pdf_path = _unique_pdf(group_dir, stem)
 
     record = {
         "type": manual_type, "chapter": chapter, "label": label,
         "file": str(pdf_path.relative_to(group_dir.parent)),
-        "size": 0, "attachments": 0, "status": "fail", "ms": 0, "err": "",
+        "size": 0, "attachments": 0, "attachment_files": [],
+        "status": "fail", "ms": 0, "err": "",
     }
     t0 = time.monotonic()
 
@@ -290,6 +322,7 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
             attach_dir = group_dir / f"{stem}_附件"
             attach_dir.mkdir(parents=True, exist_ok=True)
             ok_count = 0
+            att_files: list[str] = []
             for att in attachments:
                 name = _attachment_name(att.get("trLabel") or att.get("trId") or "附件")
                 # 断点续传：先看默认文件名是否存在。不能先调 _unique_pdf——
@@ -297,17 +330,22 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
                 existing_att = attach_dir / f"{name}.pdf"
                 if not force and existing_att.exists() and existing_att.stat().st_size > 0:
                     ok_count += 1
+                    att_files.append(existing_att.name)
                     continue
+                if force:
+                    _purge_existing(attach_dir, name)
                 dest = _unique_pdf(attach_dir, name)
                 try:
                     download_attachment(page, att["trId"], dest)
                     ok_count += 1
+                    att_files.append(dest.name)
                     # 下载后页面跳到附件页，需回到文档页继续下一个附件
                     search_document(page, base_url, keyword, manual_type, chapter)
                     wait_task_ready(page, 30000)
                 except Exception as exc:  # noqa: BLE001 - 单个附件失败不影响手册
                     record["err"] += f"附件 {name} 失败: {str(exc)[:60]}; "
             record["attachments"] = ok_count
+            record["attachment_files"] = att_files
     except Exception as exc:  # noqa: BLE001 - 单份失败继续下一份
         record["err"] = (record["err"] + str(exc))[:200]
     record["ms"] = int((time.monotonic() - t0) * 1000)
@@ -384,6 +422,7 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
 
     code = get_access_code()
     started = time.monotonic()
+    _reset_pdf_name_reservations()
 
     tasks: list[tuple[Path, dict, int, int]] = []
     for group in worklist["groups"]:
@@ -410,7 +449,7 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
                     "type": entry.get("type", ""), "chapter": chapter, "label": label,
                     "file": str(existing.relative_to(out_dir)),
                     "size": existing.stat().st_size, "attachments": 0,
-                    "status": "skip", "ms": 0, "err": "", "_seq": seq,
+                    "attachment_files": [], "status": "skip", "ms": 0, "err": "", "_seq": seq,
                 })
             else:
                 pending.append((group_dir, entry, index, seq))

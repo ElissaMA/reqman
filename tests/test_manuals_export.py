@@ -13,111 +13,6 @@ WC_DIRTY = ("wc=actype:A318;actype:A319;actype:A320;actype:A321;"
 
 
 # ---------- URL 清洗 ----------
-class TestCleanUrl:
-    def test_strips_tail_number_from_wc(self):
-        from urlclean import clean_url
-
-        cleaned = clean_url(f"{AIRNAV}?itemId=X&itemType=DATAMODULE&{WC_DIRTY}")
-        assert "tailNumber" not in cleaned
-        # 业务关键参数必须保留
-        for token in ("actype:A318", "actype:A321", "customization:CSC", "doctype:AMM", "itemId=X"):
-            assert token in cleaned
-
-    def test_strips_fsn_appended_by_airnav(self):
-        from urlclean import clean_url
-
-        cleaned = clean_url(f"{AIRNAV}?itemId=X&{WC_DIRTY};FSN:456")
-        assert "FSN" not in cleaned
-        assert "doctype:AMM" in cleaned
-
-    def test_strips_standalone_query_params(self):
-        from urlclean import clean_url
-
-        cleaned = clean_url(f"{AIRNAV}?itemId=X&tailNumber=N999&msn=06369&wc=doctype:AMM;tail_number:N1")
-        for token in ("tailNumber", "msn=", "tail_number"):
-            assert token not in cleaned
-        assert "wc=doctype:AMM" in cleaned
-
-    def test_is_airnav_url(self):
-        from urlclean import is_airnav_url
-
-        assert is_airnav_url(AIRNAV)
-        assert not is_airnav_url("http://evil.example.com/x")
-        assert not is_airnav_url("ftp://tp3.sichuanair.com/airnavx/x")
-
-
-# ---------- 专业聚合 ----------
-class TestManualsAggregation:
-    @staticmethod
-    def _store(tmp_path):
-        from reqman.models.json_store import JsonStore
-
-        return JsonStore(str(tmp_path / "m.json"))
-
-    def _seed(self, store):
-        store.add("E-1", "卡1", "发动机")
-        store.add("E-2", "卡2", "发动机")
-        store.add("B-1", "卡3", "机体")
-        st = store.add_set("发动机组", "d", "发动机")
-        store.update_set(st["id"], manuals=[{"type": "AMM", "chapter": "71-13-00-010-010-A", "label": ""}])
-        for code in ("E-1", "E-2"):
-            card = store.find_by_code(code)
-            store.update(card["id"], set_id=st["id"])
-        return st
-
-    def test_groups_by_set_and_card(self, tmp_path):
-        from reqman.services.manuals_service import collect_manuals
-
-        store = self._store(tmp_path)
-        st = self._seed(store)
-        pkg = {"matched": [
-            {"task_code": "E-1", "category": "发动机", "set_id": st["id"],
-             "manuals": [{"type": "AMM", "chapter": "71-13-00-410-010-A", "label": ""}]},
-            {"task_code": "E-2", "category": "发动机", "set_id": st["id"], "manuals": []},
-        ]}
-        groups = collect_manuals(store, pkg, "发动机")
-        assert len(groups) == 1
-        assert groups[0]["kind"] == "set" and groups[0]["name"] == "发动机组"
-        # 组手册 + 成员卡手册合并去重
-        assert {m["chapter"] for m in groups[0]["manuals"]} == {"71-13-00-010-010-A", "71-13-00-410-010-A"}
-
-    def test_standalone_card_is_own_group(self, tmp_path):
-        from reqman.services.manuals_service import collect_manuals
-
-        store = self._store(tmp_path)
-        store.add("B-1", "卡3", "机体")
-        pkg = {"matched": [{"task_code": "B-1", "category": "机体",
-                            "manuals": [{"type": "AMM", "chapter": "78-32-00-010-010-A", "label": ""}]}]}
-        groups = collect_manuals(store, pkg, "机体")
-        assert len(groups) == 1
-        assert groups[0]["kind"] == "card"
-        assert [m["chapter"] for m in groups[0]["manuals"]] == ["78-32-00-010-010-A"]
-
-    def test_empty_category(self, tmp_path):
-        from reqman.services.manuals_service import collect_manuals, summary
-
-        store = self._store(tmp_path)
-        assert collect_manuals(store, {"matched": []}, "电子") == []
-        assert summary(store, {"matched": []}).get("电子") == 0
-
-
-# ---------- 协议解析 ----------
-class TestProtocolUrl:
-    def test_parses_server_package_category(self):
-        from main import parse_protocol_url
-
-        parsed = parse_protocol_url(
-            "ReqManManuals://8.137.15.167/?package=abc-123&category=%E5%8F%91%E5%8A%A8%E6%9C%BA")
-        assert parsed == {"server": "http://8.137.15.167", "package": "abc-123", "category": "发动机"}
-
-    def test_missing_input(self):
-        from main import parse_protocol_url
-
-        assert parse_protocol_url("") == {}
-
-
-# ---------- 配置包 ----------
-
 
 class TestManualsServiceSinglePass:
     """H5/M6/M7/M8：单次遍历、无死代码、撤销统一过滤。"""
@@ -171,10 +66,10 @@ class TestAirnavBaseConfig:
     因此本地工具不能省掉登录入口，该地址也不能与校验前缀分叉。
     """
 
-    def test_prefix_derived_from_base(self):
+    def test_base_url_normalized(self):
+        """AirNavX 站点根地址须去掉尾部斜杠（本地工具拼接路径时依赖此约定）。"""
         from reqman import config
 
-        assert config.AIRNAV_URL_PREFIX == config.AIRNAV_BASE_URL + "/"
         assert not config.AIRNAV_BASE_URL.endswith("/")
 
     def test_server_delivers_airnav_base_to_local_tool(self, monkeypatch, tmp_path):

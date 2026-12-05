@@ -315,7 +315,7 @@ def build_toolkit(server_url: str) -> bytes:
         zf.writestr("amro_login.py", _login_py_template(server_url))
         zf.writestr("start_login.bat", _start_login_bat())
         # 参考手册导出
-        for name in ("main.py", "browser.py", "urlclean.py"):
+        for name in ("main.py", "browser.py"):
             zf.writestr(name, (tool_dir / name).read_text(encoding="utf-8"))
         # 章节号归一化/校验逻辑与服务器共用同一份源码，避免两边规则漂移
         chapter_src = Path(__file__).resolve().parents[1] / "services" / "manual_chapter.py"

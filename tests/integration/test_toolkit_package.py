@@ -27,7 +27,7 @@ class TestToolkitContents:
     EXPECTED: ClassVar[set[str]] = {
         "install.bat", "register_protocol.bat", "requirements.txt", "README.txt",
         "amro_login.py", "start_login.bat",
-        "main.py", "browser.py", "urlclean.py", "start_manuals.bat",
+        "main.py", "browser.py", "start_manuals.bat",
     }
 
     def test_contains_both_tools(self, toolkit):

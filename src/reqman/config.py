@@ -107,8 +107,6 @@ OUTPUT_DIR: Path = BASE_DIR / os.getenv("OUTPUT_DIR", "output")
 # 改 HTTPS 或换域名时只改此环境变量，无需改代码。
 AIRNAV_BASE_URL: str = os.getenv(
     "AIRNAV_BASE_URL", "http://tp3.sichuanair.com:8000/airnavx").rstrip("/")
-# 参考手册地址前缀白名单：工卡/工卡组保存的手册 URL 必须以其开头，避免误填外链。
-AIRNAV_URL_PREFIX: str = AIRNAV_BASE_URL + "/"
 # Access code 凭据来源（服务器构建配置工具包时打进包根，用户解压即可用）。
 # 优先环境变量，其次项目根 .access_code（该文件已被 .gitignore 忽略，不会入库）。
 AIRNAV_ACCESS_CODE: str = os.getenv("AIRNAV_ACCESS_CODE", "")
