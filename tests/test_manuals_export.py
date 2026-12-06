@@ -511,3 +511,125 @@ class TestExportAttachmentsAndResume:
         assert "71-13-00-010-010-A" in manifest and "附件数" in manifest
         failed = (tmp_path / "_failed.log").read_text(encoding="utf-8")
         assert "24-21-51-81B" in failed and "搜索无结果" in failed
+
+
+class TestManualMetaSingleSource:
+    """参考手册校验元数据必须单一来源。
+
+    历史问题：同一份章节号正则曾同时硬编码在 Python、Jinja 宏、JS 三处，
+    任一处改动就会导致前端放行而后端拒绝（或反之）。
+    现在唯一来源是 services/manual_chapter.py，经 context 传给模板与 JS。
+    """
+
+    @staticmethod
+    def _read(rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8")
+
+    def test_python_is_the_source(self):
+        from reqman.services import manual_chapter as mc
+
+        assert set(mc.HTML_PATTERN) == {"AMM", "IPC"}
+        assert set(mc.TYPE_HINT) == {"AMM", "IPC"}
+        assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC"}
+
+    def test_template_has_no_hardcoded_regex(self):
+        """模板不得再硬编码正则字面量。"""
+        html = self._read("src/reqman/templates/macros/tables.html")
+        assert r"d{2}-" not in html, "模板内出现硬编码章节号正则，应改用传入的元数据"
+
+    def test_javascript_has_no_hardcoded_regex(self):
+        js = self._read("src/reqman/static/js/reqman.js")
+        assert r"d{2}-" not in js, "JS 内出现硬编码章节号正则，应读 __REQMAN_MANUAL_META__"
+        assert "__REQMAN_MANUAL_META__" in js, "JS 应读取模板注入的元数据"
+
+    def test_base_template_serializes_python_meta(self):
+        """base.html 负责把 Python 的元数据序列化给 JS。"""
+        html = self._read("src/reqman/templates/base.html")
+        assert "__REQMAN_MANUAL_META__" in html
+        assert "manual_pattern" in html
+
+
+class TestBootstrapResilience:
+    """启动阶段必须容错：一次 goto 超时不能作废整批（2026-12 实测缺陷）。
+
+    用户场景：AirNavX 瞬时抖动 30s，_worker 启动时 page.goto 超时，
+    异常经 fut.result() 抛到 export_category，导致 40 份任务全部作废，
+    连 manifest 都没生成。
+    """
+
+    @staticmethod
+    def _tool():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        return tool
+
+    def test_bootstrap_retries_then_raises(self, monkeypatch):
+        """重试耗尽后应抛出明确错误，而不是静默继续。"""
+        tool = self._tool()
+        calls = {"n": 0}
+
+        def always_fail(*a, **k):
+            calls["n"] += 1
+            raise RuntimeError("模拟超时")
+
+        class _FakePage:
+            """最小 page 桩：只需 wait_for_timeout（真实 page 在重试间隔里会调它）。"""
+
+            def wait_for_timeout(self, _ms):
+                return None
+
+        monkeypatch.setattr(tool, "auto_login", always_fail)
+        with pytest.raises(RuntimeError) as exc:
+            tool._bootstrap(_FakePage(), "http://x", "code", ("1", "B-1", "2"), attempts=3)
+        assert calls["n"] == 3, "应重试 3 次"
+        assert "启动失败" in str(exc.value)
+
+    def test_worker_marks_tasks_failed_instead_of_raising(self, monkeypatch, tmp_path):
+        """线程启动失败时，未完成任务应标记 fail，异常不外抛。"""
+        import threading
+
+        tool = self._tool()
+
+        def boom(*a, **k):
+            raise RuntimeError("模拟导航超时")
+
+        monkeypatch.setattr(tool, "_bootstrap", boom)
+        results: list[dict] = []
+        lock = threading.Lock()
+        tasks = [
+            (tmp_path, {"type": "AMM", "chapter": "71-13-00-010-010-A", "label": "甲"}, 1, 0),
+            (tmp_path, {"type": "AMM", "chapter": "71-13-00-410-010-A", "label": "乙"}, 2, 1),
+        ]
+        # 不抛异常即为通过
+        tool._worker(1, tasks, "http://127.0.0.1:1", "x", ("1", "B-1", "2"),
+                     False, False, tmp_path, results, lock)
+        assert len(results) == 2, "两个未完成任务都应有记录"
+        assert all(r["status"] == "fail" for r in results)
+        assert all("线程" in r["err"] for r in results)
+
+    def test_export_category_survives_worker_crash(self, monkeypatch, tmp_path):
+        """单线程未捕获异常不得终止整批。"""
+        tool = self._tool()
+
+        def boom(*a, **k):
+            raise RuntimeError("模拟线程崩溃")
+
+        monkeypatch.setattr(tool, "_worker", boom)
+        wl = {"package": "T", "reg": "B-8687", "msn": "07720", "fsn": "561",
+              "airnav_base": "http://127.0.0.1:1",
+              "groups": [{"name": "G", "kind": "card", "manuals": [
+                  {"type": "AMM", "chapter": "71-13-00-010-010-A", "label": "甲"}]}]}
+        results, _, _ = tool.export_category(wl, tmp_path, concurrency=2,
+                                             airnav_base=wl["airnav_base"])
+        assert isinstance(results, list), "应正常返回而非抛异常"
+
+    def test_all_goto_have_explicit_timeout(self):
+        """4 处 goto 都要显式超时，不能依赖 Playwright 默认 30s。"""
+        src = (ROOT / "tools" / "airnav_pdf" / "browser.py").read_text(encoding="utf-8")
+        gotos = [line for line in src.splitlines() if ".goto(" in line]
+        assert gotos, "未找到 goto 调用"
+        assert len(gotos) >= 4
+        assert "NAV_TIMEOUT_MS" in src

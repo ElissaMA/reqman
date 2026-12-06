@@ -26,7 +26,7 @@ def launch(pw, headed: bool = False):
 
 def auto_login(page, base_url: str, code: str, timeout_polls: int = 10):
     """无头自动填码登录；已有会话直接返回。失败即退出（不重试，防锁定）。"""
-    page.goto(base_url)
+    page.goto(base_url, timeout=NAV_TIMEOUT_MS)
     page.wait_for_load_state("domcontentloaded")
     page.wait_for_timeout(2000)
     if not page.evaluate("() => !!document.querySelector('#accessModal')"):
@@ -166,6 +166,8 @@ READY_JS = """() => {
 #   - 截断章节号会命中 AWM/TEM，必须用完整号。
 #   - 附件在手册页的 Angular scope vm.alContent 中，含 trId 与 trLabel。
 
+# 页面导航超时：Playwright 默认 30s，AirNavX 慢时易误判
+NAV_TIMEOUT_MS = 60000
 SEARCH_URL_PATH = "/search/text"
 SEARCH_BOX_NAME = "Search on your content"
 RESULT_CARD = 'div.md-card[role="button"]'
@@ -228,7 +230,7 @@ def _open_document(page, base_url: str, doc_item: str, manual_type: str = "AMM")
           f";customization:CSC;doctype:{doctype}")
     url = (f"{base_url.rstrip('/')}/document/{revision}/toc"
            f"?itemId={doc_item}&itemType=DATAMODULE&wc={wc}")
-    page.goto(url, wait_until="domcontentloaded")
+    page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
     page.wait_for_timeout(1500)
 
 
@@ -239,7 +241,8 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
     校验同时要求「类型标识」与「完整章节号」出现，避免像早期版本那样
     匹配不到就静默取第一条（可能导错文档）。
     """
-    page.goto(base_url.rstrip("/") + SEARCH_URL_PATH, wait_until="domcontentloaded")
+    page.goto(base_url.rstrip("/") + SEARCH_URL_PATH,
+              wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
     page.wait_for_timeout(2000)
     box = page.get_by_role("textbox", name=SEARCH_BOX_NAME).first
     box.wait_for(state="visible", timeout=timeout_ms)
@@ -331,7 +334,7 @@ def download_attachment(page, tr_id: str, dest_path) -> int:
     拿到的是出版商原始 PDF，无需打印或渲染。
     """
     url = build_attachment_url(page, tr_id)
-    page.goto(url, wait_until="domcontentloaded")
+    page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
     # embed 由 Angular 异步渲染，轮询等待而非固定睡眠（实测个别附件需要更久）
     embed_src = None
     deadline = time.monotonic() + 20

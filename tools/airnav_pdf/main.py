@@ -44,6 +44,8 @@ from browser import (
 # 不能用 parents[N] 固定上溯——配置包里 main.py 就在根目录，parents[2] 会越界。
 TOOL_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_ROOT = Path.home() / "Desktop"
+# 页面导航超时：Playwright 默认 30s，AirNavX 慢时易误判为失败。
+NAV_TIMEOUT_MS = 60000
 # 兜底登录入口：正常情况下由服务器 /generate/manuals-worklist 下发 airnav_base；
 # 此处仅在手工运行且服务器未下发时使用（可用 --airnav-base 覆盖）。
 DEFAULT_AIRNAV_BASE = "http://tp3.sichuanair.com:8000/airnavx"
@@ -352,6 +354,33 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
     return record
 
 
+def _bootstrap(page, airnav_base: str, code: str,
+               aircraft: tuple[str, str, str], attempts: int = 3) -> None:
+    """准备一个工作页面：登录 → 进搜索页 → 选机。瞬时失败自动重试。
+
+    这段此前没有任何保护，一次 page.goto 超时就会让整个线程 0 产出，
+    并经 fut.result() 把异常抛到 export_category，导致**整批任务中断**
+    （实测用户场景：AirNavX 瞬时抖动 30s，40 份全部作废且无 manifest）。
+    """
+    msn, reg, fsn = aircraft
+    search_url = airnav_base.rstrip("/") + "/search/text"
+    last_error: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            auto_login(page, airnav_base, code)
+            page.goto(search_url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            page.wait_for_timeout(2500)
+            # 搜索页有 MSN-TN-FSN 下拉，选机后搜索即限定该机适用性
+            select_aircraft(page, msn, reg, fsn)
+            return
+        except Exception as exc:  # noqa: BLE001 - 网络抖动 / 页面未就绪，重试
+            last_error = exc
+            print(f"   [启动] 第 {attempt}/{attempts} 次失败：{str(exc)[:90]}", flush=True)
+            if attempt < attempts:
+                page.wait_for_timeout(3000)
+    raise RuntimeError(f"启动失败（已重试 {attempts} 次）：{last_error}")
+
+
 def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_base: str,
             code: str, aircraft: tuple[str, str, str], headed: bool, force: bool,
             out_dir: Path, results: list[dict], lock) -> None:
@@ -359,52 +388,69 @@ def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_bas
 
     Playwright 同步 API 不是线程安全的，因此每个线程必须持有自己的
     playwright 实例；共享 context 会在并发导航时抛 ERR_ABORTED。
+    线程级异常在此兜底：把本线程未完成的任务标记为 fail，
+    不让异常逃逸到 export_category（否则一份超时会让整批作废）。
     """
     from playwright.sync_api import sync_playwright
 
-    msn, reg, fsn = aircraft
-    with sync_playwright() as pw:
-        browser = launch(pw, headed=headed)
-        context = browser.new_context(viewport={"width": 1600, "height": 1000})
-        try:
-            page = context.new_page()
-            auto_login(page, airnav_base, code)
-            # 整个流程从搜索页开始：该页既可选机，也是检索入口
-            page.goto(airnav_base.rstrip("/") + "/search/text", wait_until="domcontentloaded")
-            page.wait_for_timeout(2500)
-            select_aircraft(page, msn, reg, fsn)
-            print(f">> [w{worker_id}] 已就绪（{len(tasks)} 份）", flush=True)
+    done_seqs: set[int] = set()
 
-            for group_dir, entry, index, seq in tasks:
-                tag = f"[w{worker_id}] {group_dir.name} / {entry.get('label') or entry.get('chapter')}"
-                try:
-                    rec = _export_one(page, airnav_base, group_dir, entry, index, force)
-                except Exception as exc:  # noqa: BLE001 - 单份异常不影响整体
-                    rec = {"type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
-                           "label": entry.get("label", ""), "file": "", "size": 0,
-                           "attachments": 0, "status": "fail", "ms": 0, "err": str(exc)[:200]}
-                rec["_seq"] = seq
-                if rec["status"] == "ok":
-                    extra = f" +{rec['attachments']} 附件" if rec["attachments"] else ""
-                    print(f"   {tag} -> {rec['file']} ({rec['size'] // 1024} KB{extra}) "
-                          f"{rec['ms'] // 1000}s", flush=True)
-                elif rec["status"] == "skip":
-                    print(f"   {tag} · 已存在跳过", flush=True)
-                else:
-                    print(f"   {tag} 失败：{rec['err'][:80]}", flush=True)
-                # 回到搜索页，为下一份做准备（附件下载后页面已跳到别处）
-                try:
-                    page.goto(airnav_base.rstrip("/") + "/search/text",
-                              wait_until="domcontentloaded")
-                    page.wait_for_timeout(1200)
-                except Exception as exc:  # noqa: BLE001 - 下一份会重新导航
-                    print(f"   [w{worker_id}] 回搜索页失败（下一份会重试）：{str(exc)[:60]}",
-                          flush=True)
-                with lock:
-                    results.append(rec)
-        finally:
-            context.close()
-            browser.close()
+    def mark_all_failed(reason: str) -> None:
+        """线程整体失败：把尚未完成的任务标记为 fail，保证汇总完整。"""
+        with lock:
+            for _group_dir, entry, _index, seq in tasks:
+                if seq in done_seqs:
+                    continue
+                results.append({
+                    "type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
+                    "label": entry.get("label", ""), "file": "", "size": 0,
+                    "attachments": 0, "attachment_files": [],
+                    "status": "fail", "ms": 0, "err": reason[:200], "_seq": seq,
+                })
+
+    try:
+        with sync_playwright() as pw:
+            browser = launch(pw, headed=headed)
+            context = browser.new_context(viewport={"width": 1600, "height": 1000})
+            try:
+                page = context.new_page()
+                _bootstrap(page, airnav_base, code, aircraft)
+                print(f">> [w{worker_id}] 已就绪（{len(tasks)} 份）", flush=True)
+
+                for group_dir, entry, index, seq in tasks:
+                    tag = f"[w{worker_id}] {group_dir.name} / {entry.get('label') or entry.get('chapter')}"
+                    try:
+                        rec = _export_one(page, airnav_base, group_dir, entry, index, force)
+                    except Exception as exc:  # noqa: BLE001 - 单份异常不影响整体
+                        rec = {"type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
+                               "label": entry.get("label", ""), "file": "", "size": 0,
+                               "attachments": 0, "status": "fail", "ms": 0, "err": str(exc)[:200]}
+                    rec["_seq"] = seq
+                    if rec["status"] == "ok":
+                        extra = f" +{rec['attachments']} 附件" if rec["attachments"] else ""
+                        print(f"   {tag} -> {rec['file']} ({rec['size'] // 1024} KB{extra}) "
+                              f"{rec['ms'] // 1000}s", flush=True)
+                    elif rec["status"] == "skip":
+                        print(f"   {tag} · 已存在跳过", flush=True)
+                    else:
+                        print(f"   {tag} 失败：{rec['err'][:80]}", flush=True)
+                    # 回到搜索页，为下一份做准备（附件下载后页面已跳到别处）
+                    try:
+                        page.goto(airnav_base.rstrip("/") + "/search/text",
+                                  wait_until="domcontentloaded")
+                        page.wait_for_timeout(1200)
+                    except Exception as exc:  # noqa: BLE001 - 下一份会重新导航
+                        print(f"   [w{worker_id}] 回搜索页失败（下一份会重试）：{str(exc)[:60]}",
+                              flush=True)
+                    done_seqs.add(seq)
+                    with lock:
+                        results.append(rec)
+            finally:
+                context.close()
+                browser.close()
+    except Exception as exc:  # noqa: BLE001 - 线程级兜底，避免整批中断
+        print(f"   [w{worker_id}] 线程中断：{str(exc)[:100]}", flush=True)
+        mark_all_failed(f"线程启动/运行失败：{exc}")
 
 
 def export_category(worklist: dict, out_dir: Path, headed: bool = False,
@@ -485,7 +531,10 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
             for wid in range(workers)
         ]
         for fut in futures:
-            fut.result()
+            try:
+                fut.result()
+            except Exception as exc:  # noqa: BLE001 - 单线程异常不影响其余线程
+                print(f">> [并发] 某线程异常退出：{str(exc)[:100]}", flush=True)
 
     # 按任务序号还原稳定行序，便于两次结果对比
     merged = pre_skipped + results
@@ -558,9 +607,15 @@ def main() -> int:
     print(f"  输出   : {out_dir.name}")
     print("=" * 60)
 
-    results, _fatal, elapsed = export_category(
-        worklist, out_dir, headed=args.headed, airnav_base=airnav_base,
-        concurrency=args.concurrency, force=args.force)
+    try:
+        results, _fatal, elapsed = export_category(
+            worklist, out_dir, headed=args.headed, airnav_base=airnav_base,
+            concurrency=args.concurrency, force=args.force)
+    except Exception as exc:  # noqa: BLE001 - 兜底：至少留下 manifest 供排查
+        print(f"\n>> 导出中断：{str(exc)[:200]}")
+        _write_reports(out_dir, [])
+        print(f">> 已写入空 manifest 供排查：{out_dir}")
+        return 1
 
     success = sum(1 for r in results if r["status"] == "ok")
     skipped = sum(1 for r in results if r["status"] == "skip")
