@@ -627,9 +627,87 @@ class TestBootstrapResilience:
         assert isinstance(results, list), "应正常返回而非抛异常"
 
     def test_all_goto_have_explicit_timeout(self):
-        """4 处 goto 都要显式超时，不能依赖 Playwright 默认 30s。"""
+        """每一处 page.goto 都要显式超时，不能依赖 Playwright 默认 30s。"""
         src = (ROOT / "tools" / "airnav_pdf" / "browser.py").read_text(encoding="utf-8")
-        gotos = [line for line in src.splitlines() if ".goto(" in line]
+        lines = src.splitlines()
+        gotos = [i for i, line in enumerate(lines) if ".goto(" in line]
         assert gotos, "未找到 goto 调用"
-        assert len(gotos) >= 4
         assert "NAV_TIMEOUT_MS" in src
+        # 每处 goto 自身或其续行必须带 timeout=
+        for idx in gotos:
+            stmt = lines[idx] + (lines[idx + 1] if idx + 1 < len(lines) else "")
+            assert "timeout=" in stmt, f"L{idx + 1} 的 goto 未显式设置超时"
+
+
+
+class TestApplicabilityPreserved:
+    """导出必须保留飞机适用性（tailNumber），否则 PDF 页脚机号为空。
+
+    2026-12 用户实测缺陷：导出的手册「未选定飞机号」。
+    根因是 search_document 导航到**裸** /search/text（丢弃 wc），
+    并且自行拼 document URL 时重建的 wc 不含 tailNumber。
+
+    实测对比（同一份 71-13-00-010-010-A）：
+      同页点卡片 → PDF TAIL 行 = "B-6322 - 03158 - 003"   ✓
+      拼 URL 跳转 → PDF TAIL 行 = "Print"（机号为空）      ✗
+    """
+
+    @staticmethod
+    def _browser_src() -> str:
+        return (ROOT / "tools" / "airnav_pdf" / "browser.py").read_text(encoding="utf-8")
+
+    def test_search_page_url_carries_wc(self):
+        """search_page_url 必须能带上 wc（含 tailNumber）。"""
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        url = mod.search_page_url("http://x/airnavx", "actype:A320;tailNumber:N3158")
+        assert "wc=" in url and "tailNumber:N3158" in url
+        # 空 wc 时退化为裸搜索页（仅用于首次进入）
+        assert "wc=" not in mod.search_page_url("http://x/airnavx")
+
+    def test_search_document_accepts_wc(self):
+        """search_document 必须接收 wc 参数，并据此导航。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        sig = inspect.signature(mod.search_document)
+        assert "wc" in sig.parameters, "search_document 缺少 wc 参数"
+        src = inspect.getsource(mod.search_document)
+        assert "search_page_url(base_url, wc)" in src, "导航时未带上 wc"
+
+    def test_no_self_built_document_url(self):
+        """不得再自行拼 document URL（会丢失 tailNumber）。"""
+        src = self._browser_src()
+        assert "_open_document" not in src, "_open_document 会重建不含 tailNumber 的 wc"
+        assert '/document/{' not in src, "仍有自行拼接 document 地址的代码"
+
+    def test_attachment_url_takes_explicit_params(self):
+        """附件地址改为显式传参（同页点击后 URL 里没有文档 itemId）。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        sig = inspect.signature(mod.build_attachment_url)
+        for name in ("base_url", "doc_item", "wc", "tr_id"):
+            assert name in sig.parameters, f"build_attachment_url 缺少 {name}"
+
+    def test_bootstrap_returns_wc_with_tailnumber(self):
+        """_bootstrap 必须返回含 tailNumber 的 wc，否则后续导出丢适用性。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        src = inspect.getsource(tool._bootstrap)
+        assert "current_wc" in src
+        assert "tailNumber" in src, "未校验 wc 含 tailNumber"
+        assert "return wc" in src

@@ -31,11 +31,13 @@ if _services and _services.is_dir():
 
 from browser import (
     auto_login,
+    current_wc,
     download_attachment,
     launch,
     print_document_pdf,
     read_attachments,
     search_document,
+    search_page_url,
     select_aircraft,
     wait_task_ready,
 )
@@ -260,7 +262,7 @@ def get_access_code() -> str:
     )
 
 
-def _export_one(page, base_url: str, group_dir: Path, entry: dict,
+def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
                 index: int, force: bool) -> dict:
     """导出一份手册（含其 EB/MT 附件），返回结果记录。
 
@@ -301,7 +303,8 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
         last_exc: Exception | None = None
         for attempt in range(2):
             try:
-                search_document(page, base_url, keyword, manual_type, chapter)
+                doc_item = search_document(page, base_url, keyword, manual_type,
+                                           chapter, wc=wc)
                 if wait_task_ready(page, 45000):
                     last_exc = None
                     break
@@ -338,11 +341,12 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
                     _purge_existing(attach_dir, name)
                 dest = _unique_pdf(attach_dir, name)
                 try:
-                    download_attachment(page, att["trId"], dest)
+                    download_attachment(page, base_url, doc_item, wc, att["trId"], dest)
                     ok_count += 1
                     att_files.append(dest.name)
                     # 下载后页面跳到附件页，需回到文档页继续下一个附件
-                    search_document(page, base_url, keyword, manual_type, chapter)
+                    doc_item = search_document(page, base_url, keyword, manual_type,
+                                               chapter, wc=wc)
                     wait_task_ready(page, 30000)
                 except Exception as exc:  # noqa: BLE001 - 单个附件失败不影响手册
                     record["err"] += f"附件 {name} 失败: {str(exc)[:60]}; "
@@ -355,7 +359,7 @@ def _export_one(page, base_url: str, group_dir: Path, entry: dict,
 
 
 def _bootstrap(page, airnav_base: str, code: str,
-               aircraft: tuple[str, str, str], attempts: int = 3) -> None:
+               aircraft: tuple[str, str, str], attempts: int = 3) -> str:
     """准备一个工作页面：登录 → 进搜索页 → 选机。瞬时失败自动重试。
 
     这段此前没有任何保护，一次 page.goto 超时就会让整个线程 0 产出，
@@ -363,16 +367,21 @@ def _bootstrap(page, airnav_base: str, code: str,
     （实测用户场景：AirNavX 瞬时抖动 30s，40 份全部作废且无 manifest）。
     """
     msn, reg, fsn = aircraft
-    search_url = airnav_base.rstrip("/") + "/search/text"
     last_error: Exception | None = None
     for attempt in range(1, attempts + 1):
         try:
             auto_login(page, airnav_base, code)
-            page.goto(search_url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            page.goto(search_page_url(airnav_base), wait_until="domcontentloaded",
+                      timeout=NAV_TIMEOUT_MS)
             page.wait_for_timeout(2500)
             # 搜索页有 MSN-TN-FSN 下拉，选机后搜索即限定该机适用性
             select_aircraft(page, msn, reg, fsn)
-            return
+            # 选机后 URL 带 tailNumber；后续每份手册都要带上它回搜索页，
+            # 否则导出的 PDF 页脚机号为空（用户报的"未选定飞机号"）。
+            wc = current_wc(page)
+            if "tailNumber" not in wc:
+                raise RuntimeError(f"选机后 wc 未包含 tailNumber（当前 {wc!r}）")
+            return wc
         except Exception as exc:  # noqa: BLE001 - 网络抖动 / 页面未就绪，重试
             last_error = exc
             print(f"   [启动] 第 {attempt}/{attempts} 次失败：{str(exc)[:90]}", flush=True)
@@ -414,13 +423,14 @@ def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_bas
             context = browser.new_context(viewport={"width": 1600, "height": 1000})
             try:
                 page = context.new_page()
-                _bootstrap(page, airnav_base, code, aircraft)
+                wc = _bootstrap(page, airnav_base, code, aircraft)
                 print(f">> [w{worker_id}] 已就绪（{len(tasks)} 份）", flush=True)
 
                 for group_dir, entry, index, seq in tasks:
                     tag = f"[w{worker_id}] {group_dir.name} / {entry.get('label') or entry.get('chapter')}"
                     try:
-                        rec = _export_one(page, airnav_base, group_dir, entry, index, force)
+                        rec = _export_one(page, airnav_base, wc, group_dir, entry,
+                                          index, force)
                     except Exception as exc:  # noqa: BLE001 - 单份异常不影响整体
                         rec = {"type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
                                "label": entry.get("label", ""), "file": "", "size": 0,

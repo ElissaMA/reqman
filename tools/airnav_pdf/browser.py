@@ -213,35 +213,34 @@ EMBED_PDF_JS = """() => {
 _TYPE_MARKER = {"AMM": "AMM", "IPC": "IPC-"}
 
 
-def _open_document(page, base_url: str, doc_item: str, manual_type: str = "AMM") -> None:
-    """按文档 itemId 拼出标准文档地址并打开。
+def search_page_url(base_url: str, wc: str = "") -> str:
+    """搜索页地址。**必须带 wc**（其中含 tailNumber），否则飞机适用性会丢失。
 
-    文档地址格式（与 AirNavX 实际路由一致）：
-      /document/{revisionItemId}/toc?itemId={docItem}&itemType=DATAMODULE&wc={wc}
-    revisionItemId 取 itemId 的前缀部分（如 802491_SGML_C），
-    wc 用「机型 + 定制 + 文档类型」的通用组合；
-    doctype 必须跟随实际手册类型（AMM / IPC），不能一律写 AMM。
+    实测：不带参数打开 /search/text 会让选机结果失效，导出的 PDF 里
+    「TAIL NUMBER - MSN - FSN」为空——这正是用户报的"未选定飞机号"。
     """
-    # revisionItemId 形如 "802491_SGML_C"：itemId 中去掉最后的 EN 文档号段
-    parts = doc_item.split("_")
-    revision = "_".join(parts[:3]) if len(parts) >= 3 else doc_item
-    doctype = "IPC" if manual_type == "IPC" else "AMM"
-    wc = ("actype:A318;actype:A319;actype:A320;actype:A321"
-          f";customization:CSC;doctype:{doctype}")
-    url = (f"{base_url.rstrip('/')}/document/{revision}/toc"
-           f"?itemId={doc_item}&itemType=DATAMODULE&wc={wc}")
-    page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-    page.wait_for_timeout(1500)
+    base = f"{base_url.rstrip('/')}{SEARCH_URL_PATH}"
+    return f"{base}?wc={wc}" if wc else base
+
+
+def current_wc(page) -> str:
+    """从当前 URL 提取 wc（含 tailNumber），供后续导航保持适用性。"""
+    from urllib.parse import parse_qs, urlsplit
+
+    return (parse_qs(urlsplit(page.url).query).get("wc") or [""])[0]
 
 
 def search_document(page, base_url: str, keyword: str, manual_type: str,
-                    chapter: str, timeout_ms: int = 30000) -> None:
-    """按章节号搜索并打开目标文档；首条结果强校验，不通过则报错。
+                    chapter: str, wc: str = "", timeout_ms: int = 30000) -> str:
+    """按章节号搜索并打开目标文档，返回文档 itemId（供附件地址使用）。
 
     校验同时要求「类型标识」与「完整章节号」出现，避免像早期版本那样
     匹配不到就静默取第一条（可能导错文档）。
+
+    打开方式采用**同页点击卡片**（参考实现的做法），而不是自行拼 document URL：
+    实测拼 URL 会丢掉 wc 里的 tailNumber，导致 PDF 页脚机号为空。
     """
-    page.goto(base_url.rstrip("/") + SEARCH_URL_PATH,
+    page.goto(search_page_url(base_url, wc),
               wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
     page.wait_for_timeout(2000)
     box = page.get_by_role("textbox", name=SEARCH_BOX_NAME).first
@@ -264,12 +263,21 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
     if (marker and marker not in upper) or want not in upper.replace(" ", ""):
         raise RuntimeError(f"首条结果与章节号不匹配（{chapter}）：{first_text[:90]}")
 
-    # 卡片的 id 属性即文档 itemId；直接用它拼文档地址，比点卡片可靠
-    # （点卡片只会加 #HW_n 锚点，不触发导航）
+    # 点卡片打开文档（同页，保持 wc/tailNumber），不再自行拼 document URL。
+    # 卡片 id 即文档 itemId，返回给调用方拼附件地址。
     doc_item = (cards.first.get_attribute("id") or "").strip()
+    cards.first.click()
+    # 等待文档正文渲染（同页点击是 Angular 内部切换，URL 不变）
+    title_before = page.evaluate("() => document.title || ''")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(500)
+        now_title = page.evaluate("() => document.title || ''")
+        if now_title != title_before or wait_task_ready(page, 1000):
+            break
     if not doc_item:
-        raise RuntimeError("搜索结果卡片缺少文档标识（id），无法打开文档")
-    _open_document(page, base_url, doc_item, manual_type)
+        raise RuntimeError("搜索结果卡片缺少文档标识（id），无法定位附件")
+    return doc_item
 
 
 def print_document_pdf(page, pdf_path, timeout_ms: int = 30000) -> None:
@@ -309,31 +317,29 @@ def read_attachments(page) -> list[dict]:
     return [it for it in items if it.get("trId")]
 
 
-def build_attachment_url(page, tr_id: str) -> str:
-    """由手册页 URL 与附件 trId 拼出附件地址（itemType=TRSOL）。
+def build_attachment_url(base_url: str, doc_item: str, wc: str, tr_id: str) -> str:
+    """由手册 itemId、wc 与附件 trId 拼出附件地址（itemType=TRSOL）。
 
     实测：maximize?itemFormat=BINARY&revisionItemId={手册itemId}
           &itemId={trId}&itemType=TRSOL&wc={手册wc}&context=document&viewMinimize=false
-    """
-    from urllib.parse import parse_qs, urlsplit
 
-    parts = urlsplit(page.url)
-    query = parse_qs(parts.query)
-    doc_item = (query.get("itemId") or [""])[0]
-    wc = (query.get("wc") or [""])[0]
-    origin = f"{parts.scheme}://{parts.netloc}"
-    return (f"{origin}{parts.path.rsplit('/document', 1)[0]}/maximize?itemFormat=BINARY"
-            f"&revisionItemId={doc_item}&itemId={tr_id}&itemType=TRSOL"
+    显式传参而非从 page.url 解析：改用同页点击后，URL 停留在 /search/text，
+    里面没有文档 itemId。
+    """
+    revision = doc_item.split("_")[0] + "_SGML_C" if "_SGML" not in doc_item else doc_item
+    return (f"{base_url.rstrip('/')}/maximize?itemFormat=BINARY"
+            f"&revisionItemId={revision}&itemId={tr_id}&itemType=TRSOL"
             f"&wc={wc}&context=document&viewMinimize=false")
 
 
-def download_attachment(page, tr_id: str, dest_path) -> int:
+def download_attachment(page, base_url: str, doc_item: str, wc: str,
+                        tr_id: str, dest_path) -> int:
     """下载单个附件 PDF，返回字节数。
 
     附件页是内嵌 PDF（embed），在页面上下文 fetch 可自动带会话 Cookie，
     拿到的是出版商原始 PDF，无需打印或渲染。
     """
-    url = build_attachment_url(page, tr_id)
+    url = build_attachment_url(base_url, doc_item, wc, tr_id)
     page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
     # embed 由 Angular 异步渲染，轮询等待而非固定睡眠（实测个别附件需要更久）
     embed_src = None
