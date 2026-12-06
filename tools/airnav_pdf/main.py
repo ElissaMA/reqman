@@ -376,8 +376,7 @@ def _bootstrap(page, airnav_base: str, code: str,
         try:
             page.goto(search_page_url(airnav_base), wait_until="domcontentloaded",
                       timeout=NAV_TIMEOUT_MS)
-            page.wait_for_timeout(2500)
-            # 搜索页有 MSN-TN-FSN 下拉，选机后搜索即限定该机适用性
+            # 不固定 sleep：select_aircraft 内部用定位器等下拉渲染完成
             select_aircraft(page, msn, reg, fsn)
             # 选机后 URL 带 tailNumber；后续每份手册都要带上它回搜索页，
             # 否则导出的 PDF 页脚机号为空（用户报的"未选定飞机号"）。
@@ -389,7 +388,7 @@ def _bootstrap(page, airnav_base: str, code: str,
             last_error = exc
             print(f"   [启动] 第 {attempt}/{attempts} 次失败：{str(exc)[:90]}", flush=True)
             if attempt < attempts:
-                page.wait_for_timeout(3000)
+                page.wait_for_timeout(2000)
     raise RuntimeError(f"启动失败（已重试 {attempts} 次）：{last_error}")
 
 
@@ -447,14 +446,6 @@ def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_bas
                         print(f"   {tag} · 已存在跳过", flush=True)
                     else:
                         print(f"   {tag} 失败：{rec['err'][:80]}", flush=True)
-                    # 回到搜索页，为下一份做准备（附件下载后页面已跳到别处）
-                    try:
-                        page.goto(airnav_base.rstrip("/") + "/search/text",
-                                  wait_until="domcontentloaded")
-                        page.wait_for_timeout(1200)
-                    except Exception as exc:  # noqa: BLE001 - 下一份会重新导航
-                        print(f"   [w{worker_id}] 回搜索页失败（下一份会重试）：{str(exc)[:60]}",
-                              flush=True)
                     done_seqs.add(seq)
                     with lock:
                         results.append(rec)

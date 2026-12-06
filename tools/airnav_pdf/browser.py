@@ -26,9 +26,12 @@ def launch(pw, headed: bool = False):
 
 def auto_login(page, base_url: str, code: str, timeout_polls: int = 10):
     """无头自动填码登录；已有会话直接返回。失败即退出（不重试，防锁定）。"""
-    page.goto(base_url, timeout=NAV_TIMEOUT_MS)
-    page.wait_for_load_state("domcontentloaded")
-    page.wait_for_timeout(2000)
+    page.goto(base_url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+    # 已有会话时页面直接可用；不固定 sleep，最多等 3s 看登录框是否出现。
+    try:
+        page.wait_for_selector("#accessModal", state="attached", timeout=3000)
+    except Exception:  # noqa: BLE001 - 没出现即视为已登录
+        return
     if not page.evaluate("() => !!document.querySelector('#accessModal')"):
         return
     page.fill('input[name="access-code"]', code)
@@ -80,8 +83,12 @@ def select_aircraft(page, msn: str, reg: str, fsn: str, attempts: int = 16) -> t
         return header          # 地址已带正确适用性，无需重新选择
 
     expected = f"{msn} {reg} - {fsn}"
-    page.get_by_role("listbox", name="MSN - TN - FSN").click()
-    page.wait_for_timeout(600)
+    # 搜索页的选机下拉平均要 10s 才渲染出来，必须用定位器轮询等待，
+    # 不能靠调用方固定 sleep —— 实测固定等 2.5s 后 click 会空等满 30s 超时。
+    listbox = page.get_by_role("listbox", name="MSN - TN - FSN").first
+    listbox.wait_for(state="visible", timeout=30000)
+    listbox.click()
+    page.wait_for_timeout(600)      # 展开动画/选项渲染
     page.get_by_role("searchbox", name="Start typing to filter the list...").fill(reg)
 
     picked = None
@@ -242,7 +249,7 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
     """
     page.goto(search_page_url(base_url, wc),
               wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-    page.wait_for_timeout(2000)
+    # 不用固定 sleep：直接等搜索框可见，定位器会持续轮询，出现即返回。
     box = page.get_by_role("textbox", name=SEARCH_BOX_NAME).first
     box.wait_for(state="visible", timeout=timeout_ms)
     box.click()
@@ -268,16 +275,11 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
     doc_item = (cards.first.get_attribute("id") or "").strip()
     if not doc_item:
         raise RuntimeError("搜索结果卡片缺少文档标识（id），无法定位附件")
-    title_before = page.evaluate("() => document.title || ''")
     cards.first.click()
-    # 同页点击是 Angular 内部切换，URL 不变，只能靠标题变化判断文档已换。
-    # 不要用 wait_task_ready 兜底——它只看「有正文 + Print 按钮」，
-    # 搜索结果页本身也满足，会在文档还没加载时就放行。
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        page.wait_for_timeout(500)
-        if page.evaluate("() => document.title || ''") != title_before:
-            break
+    # 同页点击是 Angular 内部切换：实测 URL 与标题都不变（仍是 Search : ...），
+    # 唯一可靠的判据是 READY_JS 的「正文 + Print 按钮」同时就绪（约 0.4s）。
+    # 曾误用「标题变化」判断，导致每份手册空等满 20s 超时。
+    wait_task_ready(page, 15000)
     return doc_item
 
 

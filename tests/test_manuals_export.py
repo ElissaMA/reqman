@@ -772,3 +772,51 @@ class TestAttachmentUrlAndSlimming:
         src = inspect.getsource(tool._export_one)
         assert "att_index < len(attachments) - 1" in src, \
             "缺少「仅在有下一个附件时才重新搜索」的判断"
+
+
+class TestNoFixedSleepInHotPath:
+    """每份手册的热路径上不得有固定 sleep（2026-12 性能回归防线）。
+
+    实测教训：曾用「等标题变化」判断文档就绪，但同页点击后标题始终不变
+    （一直是 `Search : ...`），导致每份手册空等满 20s 超时，
+    24s/份 → 修正后 2.4s/份。
+    """
+
+    @staticmethod
+    def _src(rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8")
+
+    def test_search_document_has_no_fixed_sleep(self):
+        """search_document 不应有 wait_for_timeout 死等（搜索框约 0.1s 就出现）。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        body = inspect.getsource(mod.search_document)
+        assert "wait_for_timeout(2000)" not in body, "search_document 不应固定等 2s"
+        # 点击卡片后不得再靠「标题变化」判断就绪
+        assert "document.title" not in body, "标题在搜索页不会变化，不能作为就绪判据"
+
+    def test_select_aircraft_waits_by_locator(self):
+        """选机下拉平均 10s 才渲染，必须用定位器轮询，不能靠固定 sleep。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        body = inspect.getsource(mod.select_aircraft)
+        assert 'wait_for(state="visible"' in body, "应使用定位器 wait_for 等待下拉"
+
+    def test_worker_has_no_duplicate_navigation(self):
+        """worker 循环尾部不应再 goto 搜索页——search_document 内部已导航。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        body = inspect.getsource(tool._worker)
+        assert 'page.goto(search_page_url' not in body or                "回到搜索页" not in body, "worker 尾部不应重复导航"
