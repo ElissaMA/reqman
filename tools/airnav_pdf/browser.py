@@ -266,17 +266,18 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
     # 点卡片打开文档（同页，保持 wc/tailNumber），不再自行拼 document URL。
     # 卡片 id 即文档 itemId，返回给调用方拼附件地址。
     doc_item = (cards.first.get_attribute("id") or "").strip()
-    cards.first.click()
-    # 等待文档正文渲染（同页点击是 Angular 内部切换，URL 不变）
+    if not doc_item:
+        raise RuntimeError("搜索结果卡片缺少文档标识（id），无法定位附件")
     title_before = page.evaluate("() => document.title || ''")
+    cards.first.click()
+    # 同页点击是 Angular 内部切换，URL 不变，只能靠标题变化判断文档已换。
+    # 不要用 wait_task_ready 兜底——它只看「有正文 + Print 按钮」，
+    # 搜索结果页本身也满足，会在文档还没加载时就放行。
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         page.wait_for_timeout(500)
-        now_title = page.evaluate("() => document.title || ''")
-        if now_title != title_before or wait_task_ready(page, 1000):
+        if page.evaluate("() => document.title || ''") != title_before:
             break
-    if not doc_item:
-        raise RuntimeError("搜索结果卡片缺少文档标识（id），无法定位附件")
     return doc_item
 
 
@@ -317,16 +318,31 @@ def read_attachments(page) -> list[dict]:
     return [it for it in items if it.get("trId")]
 
 
+def revision_of(doc_item: str) -> str:
+    """从文档 itemId 提取 revisionItemId（如 802491_SGML_C）。
+
+    itemId 形如 `802491_SGML_C_EN71130001001000`，revisionItemId 是
+    「SVGML 段及其后一段」为止的前缀。此前用
+    `doc_item if "_SGML" in doc_item else ...` 判断写反了，导致把整个
+    itemId 当作 revision 传给服务端（实测 AirNavX 宽容才没暴露）。
+    """
+    parts = doc_item.split("_")
+    for i, part in enumerate(parts):
+        if part.upper() == "SGML":
+            return "_".join(parts[: i + 2])       # 802491 + SGML + C
+    return parts[0]                                # 兜底：仅文档集编号
+
+
 def build_attachment_url(base_url: str, doc_item: str, wc: str, tr_id: str) -> str:
     """由手册 itemId、wc 与附件 trId 拼出附件地址（itemType=TRSOL）。
 
-    实测：maximize?itemFormat=BINARY&revisionItemId={手册itemId}
+    实测：maximize?itemFormat=BINARY&revisionItemId={revisionItemId}
           &itemId={trId}&itemType=TRSOL&wc={手册wc}&context=document&viewMinimize=false
 
     显式传参而非从 page.url 解析：改用同页点击后，URL 停留在 /search/text，
     里面没有文档 itemId。
     """
-    revision = doc_item.split("_")[0] + "_SGML_C" if "_SGML" not in doc_item else doc_item
+    revision = revision_of(doc_item)
     return (f"{base_url.rstrip('/')}/maximize?itemFormat=BINARY"
             f"&revisionItemId={revision}&itemId={tr_id}&itemType=TRSOL"
             f"&wc={wc}&context=document&viewMinimize=false")

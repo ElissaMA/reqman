@@ -242,7 +242,7 @@ class TestOutputFolderOnly:
         import main as tool
 
         assert not hasattr(tool, "make_zip")
-        assert not hasattr(tool, "pdf_name_from_url"), "已由 pdf_stem（用备注命名）替代"
+        assert not hasattr(tool, "pdf_name_from_url"), "旧 URL 命名函数应已删除"
 
 
 
@@ -257,20 +257,6 @@ class TestOutputNaming:
         import main as tool
 
         return tool
-
-    def test_pdf_stem_prefers_label(self):
-        tool = self._mod()
-        assert tool.pdf_stem("旁通管拆", "http://x/toc?itemId=EN123456", 1) == "旁通管拆"
-
-    def test_pdf_stem_falls_back_to_chapter(self):
-        tool = self._mod()
-        url = "http://x/toc?itemId=CSC_EN21522300000200"
-        got = tool.pdf_stem("", url, 1)
-        assert got == "manual_01" or "-" in got, f"兜底命名异常：{got}"
-
-    def test_pdf_stem_sanitizes_illegal_chars(self):
-        tool = self._mod()
-        assert "/" not in tool.pdf_stem("旁通/管:拆", "http://x", 1)
 
     def test_unique_pdf_dedupes_same_name(self, tmp_path):
         tool = self._mod()
@@ -567,24 +553,29 @@ class TestBootstrapResilience:
         return tool
 
     def test_bootstrap_retries_then_raises(self, monkeypatch):
-        """重试耗尽后应抛出明确错误，而不是静默继续。"""
+        """重试耗尽后应抛出明确错误，且登录只做一次（不该重复登录）。"""
         tool = self._tool()
-        calls = {"n": 0}
+        login_calls = {"n": 0}
+        goto_calls = {"n": 0}
 
-        def always_fail(*a, **k):
-            calls["n"] += 1
-            raise RuntimeError("模拟超时")
+        def fake_login(*a, **k):
+            login_calls["n"] += 1
 
         class _FakePage:
-            """最小 page 桩：只需 wait_for_timeout（真实 page 在重试间隔里会调它）。"""
+            """最小 page 桩：只覆盖 _bootstrap 用到的成员。"""
+
+            def goto(self, *a, **k):
+                goto_calls["n"] += 1
+                raise RuntimeError("模拟超时")
 
             def wait_for_timeout(self, _ms):
                 return None
 
-        monkeypatch.setattr(tool, "auto_login", always_fail)
+        monkeypatch.setattr(tool, "auto_login", fake_login)
         with pytest.raises(RuntimeError) as exc:
             tool._bootstrap(_FakePage(), "http://x", "code", ("1", "B-1", "2"), attempts=3)
-        assert calls["n"] == 3, "应重试 3 次"
+        assert login_calls["n"] == 1, "登录应只做一次（重试不该重复登录）"
+        assert goto_calls["n"] == 3, "进搜索页应重试 3 次"
         assert "启动失败" in str(exc.value)
 
     def test_worker_marks_tasks_failed_instead_of_raising(self, monkeypatch, tmp_path):
@@ -711,3 +702,73 @@ class TestApplicabilityPreserved:
         assert "current_wc" in src
         assert "tailNumber" in src, "未校验 wc 含 tailNumber"
         assert "return wc" in src
+
+
+class TestAttachmentUrlAndSlimming:
+    """附件地址推导 + 本轮精简项回归（2026-12）。"""
+
+    @staticmethod
+    def _browser():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        return mod
+
+    def test_revision_of_extracts_sgml_prefix(self):
+        """revisionItemId 必须是 {数字}_SGML_C，不能把整个 itemId 传过去。
+
+        原实现条件写反（`if "_SGML" not in doc_item`），实际总是走 else
+        返回整个 itemId；AirNavX 宽容才没暴露。
+        """
+        b = self._browser()
+        cases = {
+            "802491_SGML_C_EN71130001001000": "802491_SGML_C",
+            "802491_SGML_C_EN32422700000100": "802491_SGML_C",
+            "802248_SGML_C_EN24215181B": "802248_SGML_C",
+            "802491_SGML_C": "802491_SGML_C",
+        }
+        for item, want in cases.items():
+            assert b.revision_of(item) == want, f"{item} 推导错误"
+
+    def test_attachment_url_uses_revision_not_full_item(self):
+        b = self._browser()
+        url = b.build_attachment_url("http://x/airnavx", "802491_SGML_C_EN71130001001000",
+                                     "actype:A321;tailNumber:N1", "TR1")
+        assert "revisionItemId=802491_SGML_C&" in url
+        assert "revisionItemId=802491_SGML_C_EN" not in url
+
+    def test_no_dead_pdf_stem(self):
+        """pdf_stem 已无生产调用，应删除（避免与 safe_segment 重复维护）。"""
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        assert not hasattr(tool, "pdf_stem")
+
+    def test_bootstrap_logs_in_once(self):
+        """登录必须在重试循环外，只做一次。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        src = inspect.getsource(tool._bootstrap)
+        login_pos = src.index("auto_login(page")
+        loop_pos = src.index("for attempt in range")
+        assert login_pos < loop_pos, "auto_login 必须在重试循环之前"
+
+    def test_attachment_loop_skips_trailing_research(self):
+        """最后一个附件下完不必再回文档页（省一次 5-8s 搜索）。"""
+        import inspect
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as tool
+
+        src = inspect.getsource(tool._export_one)
+        assert "att_index < len(attachments) - 1" in src, \
+            "缺少「仅在有下一个附件时才重新搜索」的判断"

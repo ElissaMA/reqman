@@ -16,7 +16,6 @@ import sys
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -93,7 +92,7 @@ def fetch_worklist(server: str, package_id: str, category: str) -> dict:
     return body["data"]
 
 
-def safe_segment(text: str, limit: int = 60) -> str:
+def safe_segment(text: str, limit: int = 80) -> str:
     """文件名安全化：去除路径分隔与 Windows 非法字符。"""
     import re
 
@@ -213,21 +212,6 @@ def _attachment_name(tr_label: str) -> str:
     return safe_segment(text or "附件", limit=120)
 
 
-def pdf_stem(label: str, url: str, index: int) -> str:
-    """PDF 文件名：优先参考手册备注(label) → URL 章节号 → 序号。"""
-    name = safe_segment(label or "", limit=80)
-    if name and name != "未命名":
-        return name
-    import re
-
-    item = ""
-    for seg in urlsplit(url).query.split("&"):
-        if seg.startswith("itemId="):
-            item = seg.split("=", 1)[1]
-            break
-    match = re.search(r"(\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Z]\d*)", item)
-    return match.group(1) if match else f"manual_{index:02d}"
-
 
 def get_access_code() -> str:
     """读取 Access code，按序回退；绝不阻塞等待输入（配置包由协议唤起，无 TTY）。
@@ -272,7 +256,7 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
     manual_type = str(entry.get("type") or "").strip().upper()
     chapter = str(entry.get("chapter") or "").strip()
     label = str(entry.get("label") or "").strip()
-    stem = safe_segment(label or chapter or f"manual_{index:02d}", limit=80)
+    stem = safe_segment(label or chapter or f"manual_{index:02d}")
     # 断点续传：先看默认文件名是否已存在（存在即视为已导出，不另建 _2）
     existing = group_dir / f"{stem}.pdf"
     if not force and existing.exists() and existing.stat().st_size > 0:
@@ -312,7 +296,14 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
             except Exception as exc:  # noqa: BLE001 - 瞬时失败，重试
                 last_exc = exc
             if attempt == 0:
-                page.wait_for_timeout(1500)
+                # 失败后页面可能已进入坏状态，原地重试无效；
+                # 回到「选机后的搜索页」重来（参考实现 doTask 的做法）。
+                try:
+                    page.goto(search_page_url(base_url, wc),
+                              wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                    page.wait_for_timeout(1500)
+                except Exception:  # noqa: BLE001 - 下次 search_document 会再导航
+                    page.wait_for_timeout(1500)
         if last_exc is not None:
             raise last_exc
         print_document_pdf(page, pdf_path)
@@ -328,7 +319,7 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
             attach_dir.mkdir(parents=True, exist_ok=True)
             ok_count = 0
             att_files: list[str] = []
-            for att in attachments:
+            for att_index, att in enumerate(attachments):
                 name = _attachment_name(att.get("trLabel") or att.get("trId") or "附件")
                 # 断点续传：先看默认文件名是否存在。不能先调 _unique_pdf——
                 # 它「存在则改名 _2」，返回的路径必然不存在，跳过分支永远不触发。
@@ -344,16 +335,25 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
                     download_attachment(page, base_url, doc_item, wc, att["trId"], dest)
                     ok_count += 1
                     att_files.append(dest.name)
-                    # 下载后页面跳到附件页，需回到文档页继续下一个附件
-                    doc_item = search_document(page, base_url, keyword, manual_type,
-                                               chapter, wc=wc)
-                    wait_task_ready(page, 30000)
+                    # 下载后页面跳到附件页；只有还有下一个附件时才需要回文档页，
+                    # 否则纯属多跑一次搜索（5-8s）。
+                    if att_index < len(attachments) - 1:
+                        doc_item = search_document(page, base_url, keyword, manual_type,
+                                                   chapter, wc=wc)
+                        wait_task_ready(page, 30000)
                 except Exception as exc:  # noqa: BLE001 - 单个附件失败不影响手册
                     record["err"] += f"附件 {name} 失败: {str(exc)[:60]}; "
             record["attachments"] = ok_count
             record["attachment_files"] = att_files
     except Exception as exc:  # noqa: BLE001 - 单份失败继续下一份
         record["err"] = (record["err"] + str(exc))[:200]
+        # 失败截图：定位「页面未就绪」这类问题，一张图胜过错误文本
+        shot = group_dir / f"_error_{stem}.png"
+        try:
+            page.screenshot(path=str(shot))
+            record["err"] += f"（截图 {shot.name}）"
+        except Exception as shot_exc:  # noqa: BLE001 - 截图失败不影响主流程
+            print(f"   [截图] 失败：{str(shot_exc)[:60]}", flush=True)
     record["ms"] = int((time.monotonic() - t0) * 1000)
     return record
 
@@ -367,10 +367,13 @@ def _bootstrap(page, airnav_base: str, code: str,
     （实测用户场景：AirNavX 瞬时抖动 30s，40 份全部作废且无 manifest）。
     """
     msn, reg, fsn = aircraft
+    # 登录只做一次：会话在浏览器上下文里，重试时无需重复登录
+    # （此前每次重试都调 auto_login，多花 ~17s 且可能触发风控）。
+    auto_login(page, airnav_base, code)
+
     last_error: Exception | None = None
     for attempt in range(1, attempts + 1):
         try:
-            auto_login(page, airnav_base, code)
             page.goto(search_page_url(airnav_base), wait_until="domcontentloaded",
                       timeout=NAV_TIMEOUT_MS)
             page.wait_for_timeout(2500)
@@ -482,7 +485,7 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
 
     tasks: list[tuple[Path, dict, int, int]] = []
     for group in worklist["groups"]:
-        group_dir = out_dir / safe_segment(group.get("name") or "未命名", limit=80)
+        group_dir = out_dir / safe_segment(group.get("name") or "未命名")
         group_dir.mkdir(parents=True, exist_ok=True)
         for index, entry in enumerate(group.get("manuals") or [], 1):
             # 末位为全局序号：并发完成顺序不定，靠它还原稳定行序
@@ -498,7 +501,7 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
         for group_dir, entry, index, seq in tasks:
             label = str(entry.get("label") or "").strip()
             chapter = str(entry.get("chapter") or "").strip()
-            stem = safe_segment(label or chapter or f"manual_{index:02d}", limit=80)
+            stem = safe_segment(label or chapter or f"manual_{index:02d}")
             existing = group_dir / f"{stem}.pdf"
             if existing.exists() and existing.stat().st_size > 0:
                 pre_skipped.append({
