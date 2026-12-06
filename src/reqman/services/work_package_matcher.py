@@ -7,6 +7,8 @@ import unicodedata
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from ..config import GX_FIXED_CODES, GX_PREFIX
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +38,7 @@ def without_cancelled(items) -> list:
     return [item for item in (items or []) if not is_cancelled_item(item)]
 
 
-def match_work_package_items(all_items, store, service):
+def match_work_package_items(all_items, store, service, aircraft_info=None):
     """对原始工作清单项执行数据库匹配，返回 (matched, new_cards, cancelled)
 
     匹配规则：
@@ -116,7 +118,61 @@ def match_work_package_items(all_items, store, service):
                                cards_by_code=cards_by_code, cancelled=cancelled)
     service.dedup_by_set(matched, new_cards,
                          cards_by_code=cards_by_code, cancelled=cancelled)
+
+    # 开工和收尾构型（GX）：在组逻辑之后追加，既不占用 set_id 名额，
+    # 也不会被工卡组的去重/传播影响。
+    matched.extend(_pick_gx_items(store, aircraft_info or {}))
     return matched, new_cards, cancelled
+
+
+def _pick_gx_items(store, aircraft_info: dict) -> list[dict]:
+    """挑出本工作包应带的开工和收尾构型（GX）卡，转成 matched 形态。
+
+    约定（与 config.GX_PREFIX / GX_FIXED_CODES 一致）：
+    - 发动机：GX-{aircraft_info.engine}，如 V2500-A5 → GX-V2500-A5
+    - 机体 / 电子：各一张固定卡（GX-JT / GX-DZ），暂不按机型细分
+
+    GX 是自编构型数据源，**不参与工卡检查与作废判定**：
+    不套用 card_ok / reminder_confirmed，直接置 status="matched"，
+    并打 is_gx=True 供预览统计排除（不计入工卡数）。
+    缺卡或未录入时返回空/跳过，不影响原有导出。
+    """
+    engine = str((aircraft_info or {}).get("engine") or "").strip()
+    wanted = {code.upper() for code in GX_FIXED_CODES}
+    if engine:
+        wanted.add(f"{GX_PREFIX}{engine}".upper())
+
+    picked: list[dict] = []
+    for card in store.get_all(include_cancelled=True):
+        code = str(card.get("task_code") or "").strip()
+        if code.upper() not in wanted or card.get("cancelled"):
+            continue
+        picked.append(_gx_to_matched(card))
+    return picked
+
+
+def _gx_to_matched(card: dict) -> dict:
+    """把 GX 卡转成 matched 项：跳过检查语义，但保留手册/工具/航材。"""
+    return {
+        "task_code": str(card.get("task_code") or "").strip(),
+        "task_name": str(card.get("task_name") or "").strip(),
+        "category": card.get("category", ""),
+        "task_type": card.get("task_type", ""),
+        "remark": card.get("remark", ""),
+        "condition": "",
+        "source": "开工构型",
+        "cancelled": False,
+        "reminder_type": "",
+        "card_ok": True,
+        "reminder_confirmed": True,
+        "status": "matched",
+        "is_gx": True,                    # 预览统计据此排除（不计入工卡数）
+        "db_id": card.get("id"),
+        "set_id": None,
+        "tools": list(card.get("tools") or []),
+        "materials": list(card.get("materials") or []),
+        "manuals": list(card.get("manuals") or []),
+    }
 
 
 def apply_match(pkg_data: dict, store, service) -> dict:
@@ -126,7 +182,9 @@ def apply_match(pkg_data: dict, store, service) -> dict:
     以及 cancelled_count / routine_count / other_count / is_matched / generated_at 统计。
     """
     all_items = pkg_data.get("all_items", [])
-    matched, new_cards, cancelled = match_work_package_items(all_items, store, service)
+    aircraft_info = pkg_data.get("aircraft_info", {})
+    matched, new_cards, cancelled = match_work_package_items(
+        all_items, store, service, aircraft_info)
 
     # 三块（工具/航材/提醒）任一未确认的工卡从已匹配移入新工卡区域。
     # 一次性批量查卡，避免循环内逐条 find_by_code 的 N+1 整库重读。
@@ -135,6 +193,10 @@ def apply_match(pkg_data: dict, store, service) -> dict:
     unconfirmed = []
     still_matched = []
     for item in matched:
+        # GX 开工构型不参与工具/航材/提醒的完备性检查，原样保留在已匹配区
+        if item.get("is_gx"):
+            still_matched.append(item)
+            continue
         card = cards_by_code.get(item.get("task_code", ""))
         if card:
             tools_ok = card.get("tools_confirmed", False)

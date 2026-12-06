@@ -33,6 +33,19 @@ CATEGORIES: list[str] = os.getenv(
 # 专业排序优先级（越小越靠前）：报告分组/改版清单分专业共用单一来源
 CATEGORY_ORDER: dict[str, int] = {"发动机": 0, "机体": 1, "电子": 2}
 
+# ==================== 开工和收尾构型（自编 GX 工卡）====================
+# GX 工卡是自编的构型数据源，不参与工卡检查/作废判定，也不计入预览工卡数，
+# 但默认随工作包一起匹配并导出手册、工具、航材。
+#
+# 命名约定（与飞机库 engine 字段天然对齐，无需映射表）：
+#   发动机：GX-{engine}   V2500-A5 → GX-V2500-A5
+#                        CFM56-5B → GX-CFM56-5B
+#                        PW1100   → GX-PW1100
+#   机体/电子：各一张固定卡，暂不按机型细分。
+GX_PREFIX = "GX-"
+GX_FIXED_CODES: tuple[str, ...] = ("GX-JT", "GX-DZ")  # 机体 / 电子
+
+
 TASK_TYPES: list[str] = os.getenv(
     "TASK_TYPES", "A,EO分段,DP项目,20MO,24MO"
 ).split(",")

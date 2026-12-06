@@ -207,7 +207,8 @@ def _handle_generate_json_preview(pkg_data: dict, package_id: str):
     return api_success(data={
         "package_id": package_id,
         "aircraft_info": aircraft_info,
-        "matched_count": len(matched),
+        # 工卡数不含 GX 开工构型（它是自编构型数据源，不是工作包里的工卡）
+        "matched_count": len([m for m in matched if not m.get("is_gx")]),
         "new_cards_count": len(new_cards),
         "cancelled_count": len(cancelled),
         "routine_count": pkg_data.get("routine_count", 0),

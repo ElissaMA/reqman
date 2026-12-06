@@ -179,12 +179,14 @@ function showSetDetail(id) {
         + (d.materials_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
         + '</span></div>';
 
-    // 参考手册区块（只读展示已保存的 AirNavX 地址）
+    // 参考手册区块（只读展示 类型/章节号/标题）
     h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4D6; 共用参考手册</label>';
     if (d.manuals && d.manuals.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:62%">网页地址</th><th>备注</th></tr></thead><tbody>';
+        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:14%">类型</th><th style="width:44%">章节号</th><th style="width:42%">标题</th></tr></thead><tbody>';
         d.manuals.forEach(function(m) {
-            h += '<tr><td class="text-break small">' + (escapeHtml(m.url) || '') + '</td><td>' + (escapeHtml(m.label) || '—') + '</td></tr>';
+            h += '<tr><td>' + (escapeHtml(m.type) || '—') + '</td>'
+               + '<td class="text-break small font-monospace">' + (escapeHtml(m.chapter) || '—') + '</td>'
+               + '<td class="text-break small">' + (escapeHtml(m.label) || '—') + '</td></tr>';
         });
         h += '</tbody></table>';
     } else {
