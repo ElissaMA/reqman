@@ -93,7 +93,9 @@
             </section>
             <section class="form-section">
                 <div class="form-section-heading"><div><h2>参考手册</h2><p class="section-description">AirNavX 手册网页地址；导出参考手册 PDF 时按此逐页抓取（仅当前页，不展开子链接）。</p></div><button type="button" class="btn btn-outline-primary btn-sm" onclick="addManualRow()">新增手册</button></div>
-                <div id="manualSection">{{ tables.manual_table(manuals, editable=true, show_delete=true) }}</div>
+                <div id="manualSection">{{ tables.manual_table(manuals, editable=true, show_delete=true,
+                             patterns=manual_pattern, hints=manual_hint,
+                             placeholders=manual_placeholder) }}</div>
             </section>
             <div class="form-actions">
                 <a href="/card/sets" class="btn btn-outline-secondary btn-sm">取消</a>
@@ -341,11 +343,14 @@ function addManualRow() {
     var table = document.getElementById("manualTable");
     if (!table) return;
     var tr = document.createElement("tr");
-    tr.innerHTML = '<td><select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型"><option value="AMM">AMM</option><option value="IPC">IPC</option></select></td>' +
-        '<td><input type="text" class="form-control form-control-sm" name="manual_chapter[]" placeholder="71-13-00-010-010-A 或 24-21-51-81B"></td>' +
+    tr.innerHTML = '<td><select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型" onchange="reqmanSyncManualPattern(this)"><option value="AMM">AMM</option><option value="IPC">IPC</option></select></td>' +
+        '<td><input type="text" class="form-control form-control-sm" name="manual_chapter[]"></td>' +
         '<td><input type="text" class="form-control form-control-sm" name="manual_label[]" placeholder="备注（可选）"></td>' +
         '<td><button type="button" class="btn btn-outline-danger btn-sm" aria-label="删除此行" onclick="this.closest(\'tr\').remove()">&times;</button></td>';
     table.querySelector("tbody").appendChild(tr);
+    // 新行沿用 Python 单一来源的元数据（pattern/placeholder/title）
+    var sel = tr.querySelector('select[name="manual_type[]"]');
+    if (sel && window.reqmanSyncManualPattern) window.reqmanSyncManualPattern(sel);
 }
 
 // 逐行校验：名称空但其他有值 → 缺少名称

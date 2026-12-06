@@ -671,19 +671,11 @@
  * 后端在 helpers.py 注入 manual_pattern / manual_placeholder / manual_hint，
  * 这里从当前输入框已有的属性无法反推另一种类型，故由模板渲染时内联一份映射。
  */
-// 与后端 reqman/services/manual_chapter.py 的 HTML_PATTERN / TYPE_HINT 同源，改动需同步
-var REQMAN_MANUAL_META = {
-    AMM: {
-        pattern: '\\d{2}-\\d{2}-\\d{2}-\\d{3}-\\d{3}-[A-Za-z]',
-        placeholder: '例如 71-13-00-010-010-A',
-        hint: '格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A'
-    },
-    IPC: {
-        pattern: '\\d{2}-\\d{2}-\\d{2}-\\d{2}[A-Za-z]?',
-        placeholder: '例如 24-21-51-81B',
-        hint: '格式：NN-NN-NN-NN[A]，如 24-21-51-81B'
-    }
-};
+// 元数据唯一来源：services/manual_chapter.py，由 base.html 序列化到该全局变量。
+// 此处不重复定义，避免与后端正则漂移（前端放行而后端拒绝）。
+function reqmanManualMeta() {
+    return window.__REQMAN_MANUAL_META__ || {};
+}
 
 window.reqmanSyncManualPattern = function (selectEl) {
     var row = selectEl && selectEl.closest('tr');
@@ -691,7 +683,8 @@ window.reqmanSyncManualPattern = function (selectEl) {
     var input = row.querySelector('input[name="manual_chapter[]"]');
     if (!input) return;
     var type = (selectEl.value || 'AMM').toUpperCase();
-    var meta = REQMAN_MANUAL_META[type] || REQMAN_MANUAL_META.AMM;
+    var all = reqmanManualMeta();
+    var meta = all[type] || all.AMM || {};
     if (meta.pattern) input.setAttribute('pattern', meta.pattern);
     if (meta.placeholder) input.setAttribute('placeholder', meta.placeholder);
     if (meta.hint) input.setAttribute('title', meta.hint);

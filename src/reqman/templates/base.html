@@ -15,6 +15,18 @@
 {% set page_context = '工作包' if p.startswith('/upload') or p.startswith('/generate') else '库存查询' if p.startswith('/inventory') else '操作日志' if p.startswith('/card/logs') else '数据管理' if p.startswith('/card/') else '工作台' %}
 {% set flashes = get_flashed_messages(with_categories=true) %}
 <script>window.__flashes = {{ flashes|tojson }};</script>
+{#- 参考手册类型元数据：唯一来源是 services/manual_chapter.py，经 context 传入 -#}
+<script>
+  window.__REQMAN_MANUAL_META__ = {
+    {%- for _type, _pattern in (manual_pattern or {}).items() %}
+    {{ _type | tojson }}: {
+      pattern: {{ _pattern | tojson }},
+      placeholder: {{ (manual_placeholder or {}).get(_type, '') | tojson }},
+      hint: {{ (manual_hint or {}).get(_type, '') | tojson }}
+    }{{ ',' if not loop.last }}
+    {%- endfor %}
+  };
+</script>
 
 <a href="#main-content" class="skip-link">跳到主内容</a>
 <div class="app-shell">

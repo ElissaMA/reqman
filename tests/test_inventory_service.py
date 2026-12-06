@@ -64,6 +64,14 @@ class TestProbeCache:
         assert len(calls) == 1                       # 只真实探活一次
 
     def test_new_login_invalidates_cache(self, tmp_path: Path, monkeypatch):
+        """重新登录（login_at 变化）应使探活缓存失效。
+
+        不能用「连续两次 save」来制造 login_at 变化——save 取当前时钟，
+        同一微秒内写入会得到相同值，缓存键不变，断言偶发失败（历史 CI 抖动来源）。
+        改为补丁时钟，让两次登录的时间戳确定可预期。
+        """
+        from reqman.services.connectors import session as session_mod
+
         svc = self._svc_with_cookie(tmp_path)
         calls = []
 
@@ -72,11 +80,19 @@ class TestProbeCache:
             return "valid"
 
         monkeypatch.setattr(svc, "_probe_cached_session", fake_probe)
+
+        clock = iter([
+            "2026-12-06T00:00:00+00:00",   # 首次登录
+            "2026-12-06T00:00:01+00:00",   # 重新登录
+        ])
+        monkeypatch.setattr(session_mod, "_now_iso", lambda: next(clock, "2026-12-06T00:00:02+00:00"))
+
         svc.check_login_state()
-        # 重新登录（login_at 变化）→ 缓存失效，需重新探活
+        assert len(calls) == 1
+        # 重新登录：login_at 变为下一秒
         svc.session_store.save([{"name": "JSESSIONID", "value": "new"}], account="021219")
         assert svc.check_login_state() == "valid"
-        assert len(calls) == 2
+        assert len(calls) == 2, "login_at 变化后应重新探活，缓存必须失效"
 
     def test_no_cookie_skips_probe(self, tmp_path: Path, monkeypatch):
         svc = InventoryService(_store(tmp_path))

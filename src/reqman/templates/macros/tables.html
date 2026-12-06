@@ -162,7 +162,8 @@
 {% endmacro %}
 
 
-{% macro manual_table(manuals, editable=true, show_delete=true) %}
+{% macro manual_table(manuals, editable=true, show_delete=true,
+                        patterns=none, hints=none, placeholders=none) %}
 <div class="table-responsive">
     <table class="table table-bordered table-sm mb-0" id="manualTable">
         <thead>
@@ -176,7 +177,8 @@
         <tbody>
             {% if manuals %}
             {% for m in manuals %}
-            {{ manual_row(m.type, m.chapter, m.label, editable, show_delete) }}
+            {{ manual_row(m.type, m.chapter, m.label, editable, show_delete,
+                          patterns, hints, placeholders) }}
             {% endfor %}
             {% elif not editable %}
             <tr><td colspan="4" class="text-muted text-center py-2">无</td></tr>
@@ -189,15 +191,10 @@
 
 {% macro manual_row(manual_type, chapter, label, editable=true, show_delete=true,
                        patterns=none, hints=none, placeholders=none) %}
-{% set _patterns = patterns or {
-     'AMM': '\\d{2}-\\d{2}-\\d{2}-\\d{3}-\\d{3}-[A-Za-z]',
-     'IPC': '\\d{2}-\\d{2}-\\d{2}-\\d{2}[A-Za-z]?'} %}
-{% set _hints = hints or {
-     'AMM': '格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A',
-     'IPC': '格式：NN-NN-NN-NN[A]，如 24-21-51-81B'} %}
-{% set _placeholders = placeholders or {
-     'AMM': '例如 71-13-00-010-010-A',
-     'IPC': '例如 24-21-51-81B'} %}
+{#- 元数据不在模板内硬编码：调用方从 context（Python 单一来源）传入 -#}
+{% set _patterns = patterns or {} %}
+{% set _hints = hints or {} %}
+{% set _placeholders = placeholders or {} %}
 <tr>
     <td>
         {% if editable %}

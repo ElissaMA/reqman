@@ -23,7 +23,6 @@ import re
 TYPE_AMM = "AMM"
 TYPE_IPC = "IPC"
 MANUAL_TYPES = (TYPE_AMM, TYPE_IPC)
-TYPE_LABELS = {TYPE_AMM: "AMM（TASK 任务）", TYPE_IPC: "IPC（FIG 图号）"}
 # 搜索时使用的前缀（AirNavX 结果首条以 AMM / IPC-* 开头，用于强校验）
 SEARCH_PREFIX = {TYPE_AMM: "TASK", TYPE_IPC: "FIG."}
 # 结果卡片应包含的类型标识
