@@ -107,9 +107,23 @@ def test_probe_retry_on_unknown_code(amro_login):
 # ---------- 探活 clear() 的 CAS 语义（原 test_batch3_high H4） ----------
 class TestProbeClearCas:
     def test_does_not_clear_newer_credentials(self, tmp_path, monkeypatch):
-        """探活用旧快照得 expired，期间已写入新凭证 → 不得清除新凭证。"""
+        """探活用旧快照得 expired，期间已写入新凭证 → 不得清除新凭证。
+
+        用补丁时钟保证两次 login_at 必然不同：save_login 取当前时间写
+        login_at，同一微秒内两次写入会得到相同值，CAS 判定失效导致偶发失败
+        （与 TestProbeCache 同类问题）。
+        """
+        from reqman.services.connectors import session as session_mod
         from reqman.services.connectors.session import LoginSessionStore
         from reqman.services.inventory_service import InventoryService
+
+        clock = iter([
+            "2026-12-07T00:00:00+00:00",   # 旧凭证
+            "2026-12-07T00:00:01+00:00",   # 探活期间的新凭证
+            "2026-12-07T00:00:02+00:00",
+        ])
+        monkeypatch.setattr(session_mod, "_now_iso",
+                            lambda: next(clock, "2026-12-07T00:00:03+00:00"))
 
         svc = InventoryService(LoginSessionStore(str(tmp_path / "s.json")))
         svc.save_login([{"name": "JSESSIONID", "value": "old"}], account="u1")

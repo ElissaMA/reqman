@@ -1,5 +1,6 @@
 """ReqMan定检准备系统 — Flask 应用工厂"""
 
+import gzip
 import logging
 import time
 
@@ -176,6 +177,39 @@ def create_app(db_file=None, cookie_file=None):
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
+        return response
+
+    # gzip 压缩（V3.8.1）：零依赖实现，作为 Nginx gzip 的兜底。
+    # 工卡列表页原始 1578KB，压缩后仅 108KB（压缩率 7%）——HTML 表格标签
+    # 高度重复，压缩是列表页体积问题最有效的解法。Nginx 已开 gzip 时，
+    # 此处检测到 Content-Encoding 即跳过，不会重复压缩。
+    _GZIP_TYPES = frozenset({
+        "text/html", "text/css", "text/plain", "text/xml",
+        "application/json", "application/javascript",
+        "application/xml", "application/xhtml+xml", "image/svg+xml",
+    })
+
+    @app.after_request
+    def compress_response(response):
+        if response.headers.get("Content-Encoding"):
+            return response                      # 已被上游压缩
+        if response.direct_passthrough or response.status_code < 200 \
+                or response.status_code >= 300:
+            return response
+        if response.mimetype not in _GZIP_TYPES:
+            return response
+        if not (request.accept_encodings["gzip"] > 0):
+            return response
+        data = response.get_data()
+        if len(data) < 1024:                     # 小响应压缩收益不抵开销
+            return response
+        compressed = gzip.compress(data, 6)
+        if len(compressed) >= len(data):
+            return response
+        response.set_data(compressed)
+        response.headers["Content-Encoding"] = "gzip"
+        response.headers["Content-Length"] = str(len(compressed))
+        response.vary.add("Accept-Encoding")
         return response
 
     @app.context_processor

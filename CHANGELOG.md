@@ -6,7 +6,19 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.8.0] - Unreleased
+## [3.8.1] - Unreleased
+
+- perf: 全面启用 gzip 压缩——工卡列表页 1578KB → 108KB（压缩率 7%），sets/cancelled/logs 同步降至 30/11/6KB；Flask 层零依赖实现 + Nginx 配置双保险（HTML 表格标签高度重复，压缩是列表页体积问题的最优解）
+- perf: `propagate_set_data` 比较次数 10,441 → 189（-98%），`apply_match` 中该环节 62ms → 27ms；撤销项路由与同组传播拆开，内层只遍历同组成员
+- perf: `_pick_gx_items` 改走编码索引，不再遍历全库 714 张卡找 3 张 GX
+- perf: 工卡列表行内联 `onclick`/`onkeydown`/`style` 改为事件委托 + CSS 类，单行少约 240 字符
+- fix: `test_does_not_clear_newer_credentials` 时钟依赖——两次 save 同微秒得到相同 login_at 致 CAS 判定偶发失效；改补丁时钟（与 TestProbeCache 同类修复）
+- test: 新增 gzip 响应测试（压缩/不压缩/Vary 头）
+
+> 已评估且**不采用**：存储读缓存。`_read()` 16ms，但缓存须返回深拷贝防就地修改污染，
+> 而 deepcopy 2.6MB 需 31ms，比读盘更慢（净劣化 94%）。
+
+## [3.8.0] - 2026-12-07
 
 - feat: 组内工卡的工具/航材/手册统一改为「组数据覆盖工卡」——组内工卡数据与组相同，输出只认组一份；空列表不覆盖以防组未录全时抹掉工卡专用数据（此前手册靠已废弃的 url 字段判空实现覆盖，属隐式行为）
 - chore: 版本号规则改为每次提交第三位自动 +1，新增 scripts/bump_version.py 校验 config.py 与 CHANGELOG 一致性

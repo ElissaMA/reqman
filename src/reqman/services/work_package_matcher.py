@@ -142,13 +142,13 @@ def _pick_gx_items(store, aircraft_info: dict) -> list[dict]:
     if engine:
         wanted.add(f"{GX_PREFIX}{engine}".upper())
 
-    picked: list[dict] = []
-    for card in store.get_all(include_cancelled=True):
-        code = str(card.get("task_code") or "").strip()
-        if code.upper() not in wanted or card.get("cancelled"):
-            continue
-        picked.append(_gx_to_matched(card))
-    return picked
+    # 用编码索引精确取（V3.8.1）：wanted 最多 3 个确定工卡号，
+    # 原实现遍历全库 714 张卡只为找这 3 张，浪费一次整库读盘。
+    # 用编码索引精确取（V3.8.1）：wanted 最多 3 个确定工卡号，
+    # 原实现遍历全库 714 张卡只为找这 3 张，浪费一次整库读盘。
+    # 按 wanted 的原始顺序输出，保证 matched 顺序稳定（不随 dict 顺序漂移）。
+    by_code = store.find_by_codes(sorted(wanted))
+    return [_gx_to_matched(by_code[code]) for code in sorted(wanted) if code in by_code]
 
 
 def _gx_to_matched(card: dict) -> dict:

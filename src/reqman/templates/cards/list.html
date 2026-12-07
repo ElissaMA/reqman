@@ -95,8 +95,8 @@
                 {% if cards %}
                 {% for card in cards %}
 {% set blink = not card.card_ok or not (card.tools_confirmed and card.materials_confirmed and card.reminder_confirmed) %}
-                    <tr onclick="showDetail({{ card.id }})" style="cursor:pointer" class="{{ 'blink-warn' if blink }}" tabindex="0" role="button" data-id="{{ card.id }}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showDetail({{ card.id }})}">
-                        <td style="font-weight:700;font-family:Consolas,monospace">{{ card.task_code }}</td>
+                    <tr class="card-row{{ ' blink-warn' if blink }}" tabindex="0" role="button" data-id="{{ card.id }}">
+                        <td class="cell-code">{{ card.task_code }}</td>
                         <td>{{ card.task_name[:60] }}{% if card.task_name|length > 60 %}...{% endif %}</td>
                         <td>{{ card.category }}</td>
                         <td>{{ card.reminder_type or '-' }}</td>
@@ -106,10 +106,10 @@
                         <td class="text-center" data-search-text="{% for t in card.tools %}{{ t.device_name }} {{ t.part_number or '' }} {% endfor %}">{{ card.tools|length }}</td>
                         <td class="text-center" data-search-text="{% for m in card.materials %}{{ m.material_name }} {{ m.part_number or '' }} {% endfor %}">{{ card.materials|length }}</td>
                         <td class="text-center">{{ card.log_time or '—' }}</td>
-                        <td class="text-center text-nowrap" onclick="event.stopPropagation()">
+                        <td class="text-center text-nowrap" data-no-row-click>
                             <div class="table-action">
-                                <button type="button" onclick="ListUI.openEditor('/card/{{ card.id }}/edit')" class="btn btn-outline-primary btn-sm py-0">编辑</button>
-                                <button type="button" data-url="/card/{{ card.id }}/delete" data-id="{{ card.id }}" data-confirm="确认删除工卡 {{ card.task_code }}？" onclick="event.stopPropagation();ListUI.delFrom(this)" class="btn btn-outline-danger btn-sm py-0">删除</button>
+                                <button type="button" data-edit-url="/card/{{ card.id }}/edit" class="btn btn-outline-primary btn-sm py-0">编辑</button>
+                                <button type="button" data-url="/card/{{ card.id }}/delete" data-id="{{ card.id }}" data-confirm="确认删除工卡 {{ card.task_code }}？" data-row-action="delete" class="btn btn-outline-danger btn-sm py-0">删除</button>
                             </div>
                         </td>
                     </tr>
@@ -314,6 +314,30 @@ document.addEventListener('DOMContentLoaded', function() {
     // 默认按「新建/编辑日期」倒序展示（箭头显示下一次点击方向：升序）
     var tbl = document.getElementById('cardTable');
     if (tbl) AppFilter.sort(tbl, 9);
+
+    // 行点击/键盘事件委托：替代原先每行内联 onclick/onkeydown，
+    // 单行少约 120 字符属性（699 行约省 82KB）。
+    if (tbl) {
+        tbl.addEventListener('click', function(ev) {
+            var btn = ev.target.closest('[data-edit-url], [data-row-action]');
+            if (btn) {
+                ev.stopPropagation();
+                if (btn.hasAttribute('data-edit-url')) ListUI.openEditor(btn.getAttribute('data-edit-url'));
+                else ListUI.delFrom(btn);
+                return;
+            }
+            if (ev.target.closest('[data-no-row-click]')) return;
+            var row = ev.target.closest('tr.card-row');
+            if (row) showDetail(parseInt(row.getAttribute('data-id'), 10));
+        });
+        tbl.addEventListener('keydown', function(ev) {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            var row = ev.target.closest('tr.card-row');
+            if (!row) return;
+            ev.preventDefault();
+            showDetail(parseInt(row.getAttribute('data-id'), 10));
+        });
+    }
 });
 </script>
 {% endblock %}

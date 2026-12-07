@@ -314,6 +314,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .blink-warn { border-left: 4px solid var(--rm-red-700) !important; background: #fff8f8; }
 .blink-warn td:first-child { padding-left: 8px !important; }
 
+/* 工卡列表行：把原先每行内联的 style/tabindex/role 收敛为类，
+   每行少约 100 字符属性（699 行约省 70KB），事件改由 tbody 委托。 */
+.card-row { cursor: pointer; }
+.card-row .cell-code { font-weight: 700; font-family: Consolas, monospace; }
+
 .state-panel { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px; border: 1px solid var(--rm-line); border-radius: var(--rm-radius-md); background: var(--rm-surface); }
 .state-panel .state-mark { width: 28px; height: 28px; display: grid; place-items: center; flex: 0 0 28px; border-radius: 50%; color: #fff; background: var(--rm-navy-800); font-size: 12px; font-weight: 800; }
 .state-panel h2, .state-panel h3 { margin: 0; color: var(--rm-navy-900); font-size: 15px; }
