@@ -1,6 +1,6 @@
 # ReqMan 定检准备系统 — 服务器运维手册
 
-> V3.8.1 | 目标环境：Ubuntu 22.04 LTS（阿里云）| 公网 80 端口 | 访问地址 http://8.137.15.167
+> V3.8.2 | 目标环境：Ubuntu 22.04 LTS（阿里云）| 公网 80 端口 | 访问地址 http://8.137.15.167
 
 ## 架构与优势
 
@@ -82,8 +82,12 @@ bash scripts/db.sh clean 28          # 清理 >28 天（不传参数时默认 28
 cd /root/workspace/reqman
 git pull origin main
 
-# 仅当 config/reqman.service 或 config/nginx-reqman.conf 有变更时才需要：
+# 仅当 config/reqman.service 有变更时才需要：
 cp config/reqman.service /etc/systemd/system/reqman.service && systemctl daemon-reload
+
+# 仅当 config/nginx-reqman.conf 有变更时才需要（如 V3.8.1 的 gzip）：
+cp config/nginx-reqman.conf /etc/nginx/sites-available/reqman.conf
+nginx -t && systemctl reload nginx
 
 ./venv/bin/pip install -e .     # 有新依赖时（幂等）
 systemctl restart reqman
@@ -94,7 +98,22 @@ curl -s -o /dev/null -w "%{http_code}" http://localhost:5001/   # 期望 2xx/3xx
 ```
 
 > **改过 systemd unit 必须 `daemon-reload`**，否则新增的 `Environment=`（如 `AMRO_PUBLIC_URL`）不生效。
+> **改过 nginx 配置必须 `cp` 到 `/etc/nginx/sites-available/reqman.conf` 再 `reload`**：
+> `git pull` 只更新仓库里的 `config/nginx-reqman.conf`，**不会**自动同步到 nginx 实际读取的位置。
+> 判断配置是否已生效：`grep gzip /etc/nginx/sites-available/reqman.conf`。
 > 数据文件（`data/*.json`）始终按 scp 同步，不经 git；`data/` 已在 `.gitignore` 中。
+
+**验证 gzip 是否生效**（V3.8.1+）
+
+```bash
+curl -s -H 'Accept-Encoding: gzip' -o /dev/null \
+  -w '编码=%{content_type} 体积=%{size_download}字节\n' http://localhost/card/list
+curl -sI -H 'Accept-Encoding: gzip' http://localhost/card/list | grep -i content-encoding
+# 期望：Content-Encoding: gzip，Content-Length 约 110KB（未压缩约 1578KB）
+```
+
+> 即使 nginx 未更新，Flask 层也有 gzip 兜底，所以 `Content-Encoding: gzip` 仍会出现；
+> 但推荐两层都配上（nginx 压缩在代理层，省去应用进程的压缩开销）。
 
 **升级到 V3.7（作废工卡并入主库）一次性迁移**
 
@@ -189,3 +208,5 @@ tests/                单元 / integration / performance / e2e 四层
 - [ ] `crontab -l | grep "db.sh clean"` 备份清理任务已配置（建议每日，防磁盘占满）
 - [ ] 页面「下载登录配置包」可正常下载，且包内 `SERVER_URL` 为 `http://8.137.15.167`
 - [ ] `python scripts/amro_diag.py` 带 ReqMan UA 的接口探活返回 200
+- [ ] **gzip 生效**（V3.8.1+）：`curl -sI -H 'Accept-Encoding: gzip' http://localhost/card/list | grep -i content-encoding` 输出 `gzip`；`/card/list` 传输体积约 110KB（未压缩约 1578KB）
+- [ ] **nginx 配置已同步**（V3.8.1+）：`grep -c gzip /etc/nginx/sites-available/reqman.conf` 结果 > 0

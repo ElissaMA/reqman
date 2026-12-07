@@ -6,7 +6,12 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.8.1] - Unreleased
+## [3.8.2] - Unreleased
+
+- docs: 服务器部署流程补齐 nginx 配置更新步骤——原「仅当 systemd 或 nginx 有变更」的注释只 `cp` 了 `reqman.service` 却漏了 `nginx-reqman.conf`，导致 V3.8.1 的 gzip 改动 `git pull` 后不会生效（nginx 实际读取 `/etc/nginx/sites-available/reqman.conf`，git 只更新仓库副本）
+- docs: 新增 gzip 生效验证命令（curl 查 `Content-Encoding` 与传输体积）与验证清单两条勾选项；实测确认命令输出正确（110448 字节 ≈ 108KB）
+
+## [3.8.1] - 2026-12-07
 
 - perf: 全面启用 gzip 压缩——工卡列表页 1578KB → 108KB（压缩率 7%），sets/cancelled/logs 同步降至 30/11/6KB；Flask 层零依赖实现 + Nginx 配置双保险（HTML 表格标签高度重复，压缩是列表页体积问题的最优解）
 - perf: `propagate_set_data` 比较次数 10,441 → 189（-98%），`apply_match` 中该环节 62ms → 27ms；撤销项路由与同组传播拆开，内层只遍历同组成员
