@@ -378,37 +378,23 @@ class CardService:
     @staticmethod
     def _merge_item_resources(item: dict, shared_tools: list, shared_materials: list,
                               shared_manuals: list | None = None) -> None:
-        """合并工卡自身工具/航材/手册与工卡组共用部分，组共用部分在前。
+        """组内工卡的资源一律以工卡组为准（组数据覆盖工卡自身）。
 
-        手册按 URL 去重（同一手册卡与组都引用时只导一份）。
+        工卡组内的工卡数据与组相同，输出时只认组的一份：
+        避免同一资源重复出现，也避免组与卡不一致时产生歧义。
+
+        空列表不覆盖：组没配该资源时保留工卡自身数据，
+        防止组数据未录全时抹掉工卡的专用工具/航材/手册。
+
+        v3.8.0 前为「组 ∪ 卡自身去重合并」，手册分支靠 url 字段判空
+        （url 已于 2026-12 废弃，实际必然覆盖）——统一为显式覆盖。
         """
-        existing_tools = item.get("tools", [])
-        merged_tools = list(shared_tools)
-        existing_names = {t.get("device_name", "") for t in merged_tools}
-        for t in existing_tools:
-            if t.get("device_name", "") and t["device_name"] not in existing_names:
-                merged_tools.append(t)
-                existing_names.add(t["device_name"])
-        item["tools"] = merged_tools
-
-        existing_mats = item.get("materials", [])
-        merged_mats = list(shared_materials)
-        existing_mat_names = {m.get("material_name", "") for m in merged_mats}
-        for m in existing_mats:
-            if m.get("material_name", "") and m["material_name"] not in existing_mat_names:
-                merged_mats.append(m)
-                existing_mat_names.add(m["material_name"])
-        item["materials"] = merged_mats
-
-        if shared_manuals is not None:
-            merged_manuals = list(shared_manuals)
-            seen_urls = {m.get("url", "") for m in merged_manuals if m.get("url")}
-            for m in item.get("manuals") or []:
-                url = m.get("url", "")
-                if url and url not in seen_urls:
-                    merged_manuals.append(m)
-                    seen_urls.add(url)
-            item["manuals"] = merged_manuals
+        if shared_tools:
+            item["tools"] = list(shared_tools)
+        if shared_materials:
+            item["materials"] = list(shared_materials)
+        if shared_manuals is not None and shared_manuals:
+            item["manuals"] = list(shared_manuals)
 
     def dedup_by_set(self, matched: list, new_cards: list,
                      cards_by_code: dict | None = None,
