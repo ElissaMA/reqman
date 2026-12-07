@@ -6,7 +6,15 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.8.2] - Unreleased
+## [3.8.3] - Unreleased
+
+- fix: CI 失败——`test_export_category_survives_worker_crash` 调用 `export_category` 时内部 `get_access_code()` 在无凭据环境抛 SystemExit；本地有 `.access_code` 故一直通过，CI 无该文件必然失败。测试改为注入凭据桩，不再依赖本机环境
+- fix: `get_access_code()` 在候选路径列表为空时 `locations[0]` 抛 IndexError；改为条件拼接提示语（受限环境/容器下的真实崩溃路径）
+- test: 新增 3 项 CI 环境兼容测试（空候选列表、环境变量读取、export_category 不依赖本机文件）
+- ci: ruff 检查范围补上 `tools/`——此前只查 `src/ tests/ scripts/`，导出工具代码（本轮多次修改处）完全未纳入检查
+
+## [3.8.2] - 2026-12-07
+
 
 - docs: 服务器部署流程补齐 nginx 配置更新步骤——原「仅当 systemd 或 nginx 有变更」的注释只 `cp` 了 `reqman.service` 却漏了 `nginx-reqman.conf`，导致 V3.8.1 的 gzip 改动 `git pull` 后不会生效（nginx 实际读取 `/etc/nginx/sites-available/reqman.conf`，git 只更新仓库副本）
 - docs: 新增 gzip 生效验证命令（curl 查 `Content-Encoding` 与传输体积）与验证清单两条勾选项；实测确认命令输出正确（110448 字节 ≈ 108KB）

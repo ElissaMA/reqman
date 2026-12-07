@@ -609,6 +609,9 @@ class TestBootstrapResilience:
             raise RuntimeError("模拟线程崩溃")
 
         monkeypatch.setattr(tool, "_worker", boom)
+        # export_category 会读取 Access code；CI 无 .access_code 文件，
+        # 必须显式注入，否则抛 SystemExit 使测试失败（不能依赖本机凭据）。
+        monkeypatch.setattr(tool, "get_access_code", lambda: "test-code")
         wl = {"package": "T", "reg": "B-8687", "msn": "07720", "fsn": "561",
               "airnav_base": "http://127.0.0.1:1",
               "groups": [{"name": "G", "kind": "card", "manuals": [

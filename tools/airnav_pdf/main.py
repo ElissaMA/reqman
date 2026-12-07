@@ -234,15 +234,15 @@ def get_access_code() -> str:
         if code:
             return code
 
-    # 就近写入一份，供下次直接命中（失败不影响本次报错）
-    target = locations[0]
+    # 候选列表可能为空（如受限环境无法推导脚本目录），此时不能取 locations[0]
+    tail = (f"（若本机已运行过 AMRO 登录脚本，可直接把其 "
+            f"airnav_research\\.access_code 复制到 {locations[0]}）" if locations else "")
     raise SystemExit(
         "未找到 AirNavX Access code。\n"
         "请在其中任一位置创建 .access_code 文件（内容为明文码）：\n"
         + "".join(f"  - {p}\n" for p in locations[:3])
-        + f"或设置环境变量 AIRNAV_ACCESS_CODE。\n"
-        f"（若本机已运行过 AMRO 登录脚本，可直接把其 "
-        f"airnav_research\\.access_code 复制到 {target}）"
+        + "或设置环境变量 AIRNAV_ACCESS_CODE。\n"
+        + tail
     )
 
 
