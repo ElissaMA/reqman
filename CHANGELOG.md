@@ -6,7 +6,16 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.9.1] - Unreleased
+## [3.9.2] - Unreleased
+
+- fix: 工卡组列表默认排序错位——加「手册数」列后新建/编辑日期由 6 移到 7，`data-col` 已改但 `AppFilter.sort(tbl, 6)` 漏改，导致默认按手册数排序（工卡列表已正确改 10，此处遗漏）
+- fix: 件号未进入前端类型元数据——`base.html` 的 `__REQMAN_MANUAL_META__` 以 `manual_pattern`（只含 AMM/IPC）为循环源，PNR 缺失；用户从 AMM 切到「件号」时 placeholder/title 仍停留 AMM 文案。改为以 `manual_placeholder` 为循环源，pattern 用 `.get(..., "")` 兜空
+- test: 新增 2 项前端 meta 回归测试（循环源覆盖全类型、件号无 pattern 且有占位提示）；已反向验证改回旧写法会立即失败
+
+> 审查另记录 2 项低优先项未改：`browser.py` 用字面量 `"PNR"` 而 `manual_chapter` 用 `TYPE_PNR` 常量（工具包独立分发，
+> 不 import reqman，故不强行统一）；`_pick_pnr_target` 用子串匹配 `IPC-MF/IF`，实测 PNR 卡片不会含该字样（4 个件号验证误选 0 次）。
+
+## [3.9.1] - 2026-12-08
 
 - feat: 需求单预览页下载按钮移至表头下方——原按钮置于全部预览表格之后，新增/撤销/工具/航材等长表格需滚到底才能导出；现为「导出」操作条紧跟页面表头，六个下载按钮（需求单/提醒单/工卡改版清单/工具借用清单/开封航化借用清单/参考手册）一进页面即可见
 - fix: 操作条未做吸顶——实测 body 为 `overflow: hidden auto`，`position: sticky` 不生效，强行保留只会造成「以为能吸顶」的误解；按钮已在顶部，无需吸顶

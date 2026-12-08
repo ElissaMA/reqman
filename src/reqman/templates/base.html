@@ -17,10 +17,12 @@
 <script>window.__flashes = {{ flashes|tojson }};</script>
 {#- 参考手册类型元数据：唯一来源是 services/manual_chapter.py，经 context 传入 -#}
 <script>
+  {#- 以 TYPE_PLACEHOLDER 为循环源：件号(PNR) 无 pattern，但必须有占位与提示，
+      若改用 manual_pattern 遍历会漏掉 PNR（前端切到件号时提示不更新）。 -#}
   window.__REQMAN_MANUAL_META__ = {
-    {%- for _type, _pattern in (manual_pattern or {}).items() %}
+    {%- for _type in (manual_placeholder or {}) %}
     {{ _type | tojson }}: {
-      pattern: {{ _pattern | tojson }},
+      pattern: {{ (manual_pattern or {}).get(_type, '') | tojson }},
       placeholder: {{ (manual_placeholder or {}).get(_type, '') | tojson }},
       hint: {{ (manual_hint or {}).get(_type, '') | tojson }}
     }{{ ',' if not loop.last }}

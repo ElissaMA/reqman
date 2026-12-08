@@ -150,3 +150,32 @@ class TestBuiltinAccessCode:
         zf = zipfile.ZipFile(io.BytesIO(build_toolkit("http://x")))
         assert ".access_code" in zf.namelist()
         assert zf.read(".access_code").decode("utf-8").strip() == "airbus123"
+
+
+class TestPnrFrontendMeta:
+    """前端类型联动必须覆盖件号（PNR）。
+
+    历史缺陷：base.html 以 HTML_PATTERN（只有 AMM/IPC）为循环源生成
+    __REQMAN_MANUAL_META__，件号不在其中——用户从 AMM 切到「件号」时
+    placeholder/title 停留在 AMM 文案。
+    """
+
+    def test_meta_loop_covers_all_types(self):
+        """base.html 的 meta 必须以「全类型」为循环源，而非 HTML_PATTERN。
+
+        用模板源码断言：若循环源是 manual_pattern，件号（无 pattern）会被漏掉。
+        """
+        tpl = (ROOT / "src" / "reqman" / "templates" / "base.html").read_text(encoding="utf-8")
+        start = tpl.index("__REQMAN_MANUAL_META__")
+        block = tpl[start:start + 700]
+        assert "manual_placeholder" in block, "meta 应以 manual_placeholder 为循环源"
+        assert "for _type in (manual_placeholder" in block, block[:300]
+
+    def test_pnr_meta_fields(self):
+        """件号必须有占位与提示，且 pattern 为空串（无格式约束）。"""
+        from reqman.services import manual_chapter as mc
+
+        assert mc.TYPE_PNR in mc.TYPE_PLACEHOLDER
+        assert mc.TYPE_PNR in mc.TYPE_HINT
+        assert mc.TYPE_PNR not in mc.HTML_PATTERN
+        assert "NAS1149F0332P" in mc.TYPE_PLACEHOLDER[mc.TYPE_PNR]

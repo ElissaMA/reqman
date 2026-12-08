@@ -117,7 +117,7 @@ var sets = [{% for set in sets %}{{ set|tojson }}{% if not loop.last %},{% endif
 document.addEventListener('DOMContentLoaded', function () {
     // 默认按「新建/编辑日期」倒序展示（与工卡列表一致）
     var tbl = document.getElementById('setTable');
-    if (tbl) AppFilter.sort(tbl, 6);
+    if (tbl) AppFilter.sort(tbl, 7);
 });
 
 
