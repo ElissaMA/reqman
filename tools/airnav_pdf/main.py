@@ -32,6 +32,7 @@ from browser import (
     auto_login,
     current_wc,
     download_attachment,
+    export_pnr_interchange,
     launch,
     print_document_pdf,
     read_attachments,
@@ -294,6 +295,16 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
     try:
         # 导航偶尔因页面状态竞争失败（ERR_ABORTED 等），重试 2 次即可
         last_exc: Exception | None = None
+        # 互换性（PNR-IPC）：取 PNR 卡片并打印右侧互换性面板。
+        # 流程与文档页不同（不切文档视图、无 PRINT 确认框），故单独走一条路径。
+        if manual_type == "PNR-IPC":
+            export_pnr_interchange(page, base_url, chapter, wc, pdf_path)
+            size = pdf_path.stat().st_size if pdf_path.exists() else 0
+            if size <= 0:
+                raise RuntimeError("PDF 为空")
+            record.update(size=size, status="ok")
+            return record
+
         for attempt in range(2):
             try:
                 doc_item = search_document(page, base_url, keyword, manual_type,

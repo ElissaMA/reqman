@@ -510,11 +510,12 @@ class TestManualMetaSingleSource:
     def test_python_is_the_source(self):
         from reqman.services import manual_chapter as mc
 
-        # 件号(PNR) 无格式约束，故不在 HTML_PATTERN 中；但必须有三类提示与占位
-        assert set(mc.MANUAL_TYPES) == {"AMM", "IPC", "PNR"}
+        # 件号(PNR) 与互换性(PNR-IPC) 无格式约束，故不在 HTML_PATTERN 中；
+        # 但四类都必须有提示与占位（前端切换类型时依赖它们）
+        assert set(mc.MANUAL_TYPES) == {"AMM", "IPC", "PNR", "PNR-IPC"}
         assert set(mc.HTML_PATTERN) == {"AMM", "IPC"}
-        assert set(mc.TYPE_HINT) == {"AMM", "IPC", "PNR"}
-        assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC", "PNR"}
+        assert set(mc.TYPE_HINT) == {"AMM", "IPC", "PNR", "PNR-IPC"}
+        assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC", "PNR", "PNR-IPC"}
 
     def test_template_has_no_hardcoded_regex(self):
         """模板不得再硬编码正则字面量。"""

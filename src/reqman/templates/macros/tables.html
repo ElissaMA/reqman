@@ -203,6 +203,7 @@
             <option value="AMM" {{ 'selected' if manual_type == 'AMM' }}>AMM</option>
             <option value="IPC" {{ 'selected' if manual_type == 'IPC' }}>IPC</option>
             <option value="PNR" {{ 'selected' if manual_type == 'PNR' }}>件号</option>
+            <option value="PNR-IPC" {{ 'selected' if manual_type == 'PNR-IPC' }}>互换性</option>
         </select>
         {% else %}
         {{ manual_type or '-' }}

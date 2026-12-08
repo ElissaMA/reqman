@@ -233,7 +233,7 @@ function addManualRow() {
     var table = document.getElementById("manualTable");
     if (!table) return;
     var tr = document.createElement("tr");
-    tr.innerHTML = '<td><select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型" onchange="reqmanSyncManualPattern(this)"><option value="AMM">AMM</option><option value="IPC">IPC</option><option value="PNR">件号</option></select></td>' +
+    tr.innerHTML = '<td><select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型" onchange="reqmanSyncManualPattern(this)"><option value="AMM">AMM</option><option value="IPC">IPC</option><option value="PNR">件号</option><option value="PNR-IPC">互换性</option></select></td>' +
         '<td><input type="text" class="form-control form-control-sm" name="manual_chapter[]"></td>' +
         '<td><input type="text" class="form-control form-control-sm" name="manual_label[]" placeholder="备注（可选）"></td>' +
         '<td class="text-center"><button type="button" class="btn btn-outline-danger btn-sm" aria-label="删除此行" onclick="this.closest(\'tr\').remove()">&times;</button></td>';

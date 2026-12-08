@@ -334,6 +334,86 @@ def print_document_pdf(page, pdf_path, timeout_ms: int = 30000) -> None:
     popup.close()
 
 
+def export_pnr_interchange(page, base_url: str, part_number: str, wc: str,
+                           pdf_path, timeout_ms: int = 30000) -> str:
+    """件号互换性导出：搜索 → 点 PNR 卡片（首位）→ 打印右侧互换性面板。
+
+    与 print_document_pdf 的差异（2026-12 实测 245512-5）：
+    - 点击 PNR 卡片后页面**停留搜索页**，不切文档视图（READY.task 一直 False）
+    - 右侧面板上的 Print 按钮直接可用，且**没有 PRINT 二次确认框**
+    - popup 为 about:blank，内容已注入，无 Airbus 页眉（互换性页本就没有页眉）
+    - 因此不能用 wait_task_ready 判定就绪，改为等面板出现 Part Number 表头
+
+    返回 PNR 卡片的 itemId（供日志/排查）。
+    """
+    page.goto(search_page_url(base_url, wc),
+              wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+    box = page.get_by_role("textbox", name=SEARCH_BOX_NAME).first
+    box.wait_for(state="visible", timeout=timeout_ms)
+    box.click()
+    box.fill(part_number)
+    page.get_by_role("button", name="Search", exact=True).first.click()
+
+    cards = page.locator(RESULT_CARD)
+    try:
+        cards.first.wait_for(state="visible", timeout=timeout_ms)
+    except Exception as exc:
+        raise RuntimeError(
+            f"搜索无结果（该件号在 AirNavX 中未收录）：{part_number}") from exc
+
+    # 取首个 PNR 卡片（实测互换性卡片总是排在首位，其后才是 IPC-MF/IF）
+    pnr_card = None
+    for index in range(cards.count()):
+        text = cards.nth(index).inner_text() or ""
+        if "PNR" in text.upper():
+            pnr_card = cards.nth(index)
+            break
+    if pnr_card is None:
+        raise RuntimeError(
+            f"该件号无互换性数据（未找到 PNR 卡片）：{part_number}")
+
+    doc_item = (pnr_card.get_attribute("id") or "").strip()
+    pnr_card.click()
+
+    # 等右侧面板渲染出互换性表头（不能用 wait_task_ready，那是文档页的判据）
+    deadline = time.monotonic() + timeout_ms / 1000
+    while time.monotonic() < deadline:
+        has_panel = page.evaluate(
+            """() => /Part Number/i.test(document.body.innerText || '')""")
+        if has_panel:
+            break
+        page.wait_for_timeout(300)
+    else:
+        raise RuntimeError(f"互换性面板未渲染：{part_number}")
+
+    page.evaluate(DISMISS_JS)
+    print_btn = page.get_by_role("button", name="Print", exact=True).first
+    print_btn.wait_for(state="visible", timeout=timeout_ms)
+    # 互换性页面点击 Print 直接开 popup，没有 PRINT 确认框
+    with page.expect_popup(timeout=timeout_ms) as popup_info:
+        print_btn.click()
+    popup = popup_info.value
+    # popup 为 about:blank 且内容已注入；不等 networkidle（会一直不触发），
+    # 改为等正文出现互换性表头再出 PDF。
+    wait_ready = time.monotonic() + timeout_ms / 1000
+    last_error: Exception | None = None
+    while time.monotonic() < wait_ready:
+        try:
+            if popup.evaluate(
+                    "() => /Part Number/i.test(document.body.innerText || '')"):
+                break
+        except Exception as exc:  # noqa: BLE001 - 首页面尚未就绪，继续轮询
+            last_error = exc
+        popup.wait_for_timeout(200)
+    if last_error is not None and not popup.evaluate(
+            "() => (document.body.innerText || '').length > 0"):
+        raise RuntimeError(f"互换性 popup 未渲染：{part_number}（{last_error}）")
+    popup.pdf(path=str(pdf_path), format="A4", print_background=True,
+              prefer_css_page_size=True)
+    popup.close()
+    return doc_item
+
+
 def read_attachments(page) -> list[dict]:
     """读取当前手册页的附件清单（EB/MT）。无附件返回空列表。"""
     try:

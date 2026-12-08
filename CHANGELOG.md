@@ -6,7 +6,17 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.9.2] - Unreleased
+## [3.10.0] - Unreleased
+
+- feat: 参考手册新增「互换性」类型（内部值 `PNR-IPC`）——输入单个件号，导出该件号的互换性页面（Part Number / Keyword / Vendor Code / Supplier Code / DRAWING 等 + Local Manufacture 原材料与 Dimensions）
+- fix: 互换性打印流程与文档页不同：点击 PNR 卡片后**页面停留搜索页**（不切文档视图，READY.task 恒 False），右侧面板的 Print 按钮**没有 PRINT 二次确认框**，popup 为 about:blank、无 Airbus 页眉（互换性页本无页眉）。因此新增专用 `export_pnr_interchange`，不用 `wait_task_ready` 判定就绪，改为等面板出现 Part Number 表头
+- feat: 与既有「件号」类型明确区分——`PNR` 查「该件用在哪个 IPC 图」（取首个 IPC-MF/IF，输出 173KB 图纸）；`PNR-IPC` 查「该件号的互换性与厂商信息」（取 PNR 卡片，输出 29KB 互换性表）。同一件号 245512-5 实测两种类型产出完全不同内容
+- test: 新增 11 项互换性测试（校验复用件号规则、只认 PNR 卡片、去重键与 PNR 区分、实现不得依赖 PRINT 确认框与文档页判据）
+
+> 探索依据（件号 245512-5，B-6322）：搜索返回 13 条，PNR 卡片固定排首位，其后为 IPC-MF/IF；
+> popup 内容实测为 `Print Part Number Keyword Vendor Code ... 245512-5 FILTER 4050G 4050G ...`。
+
+## [3.9.2] - 2026-12-08
 
 - fix: 工卡组列表默认排序错位——加「手册数」列后新建/编辑日期由 6 移到 7，`data-col` 已改但 `AppFilter.sort(tbl, 6)` 漏改，导致默认按手册数排序（工卡列表已正确改 10，此处遗漏）
 - fix: 件号未进入前端类型元数据——`base.html` 的 `__REQMAN_MANUAL_META__` 以 `manual_pattern`（只含 AMM/IPC）为循环源，PNR 缺失；用户从 AMM 切到「件号」时 placeholder/title 仍停留 AMM 文案。改为以 `manual_placeholder` 为循环源，pattern 用 `.get(..., "")` 兜空

@@ -23,16 +23,20 @@ import re
 TYPE_AMM = "AMM"
 TYPE_IPC = "IPC"
 TYPE_PNR = "PNR"          # 件号：搜索后取首个非 PNR 结果（IPC-MF / IPC-IF 页面）
-MANUAL_TYPES = (TYPE_AMM, TYPE_IPC, TYPE_PNR)
+# 互换性：取 PNR 卡片本身，打印右侧「件号互换性」面板（Part/Vendor/Supplier 等）。
+# 与 TYPE_PNR 用途不同：PNR 查「该件用在哪个图」，本类型查「该件号的互换性与厂商信息」。
+TYPE_PNR_IPC = "PNR-IPC"
+MANUAL_TYPES = (TYPE_AMM, TYPE_IPC, TYPE_PNR, TYPE_PNR_IPC)
 # 搜索时使用的前缀（AirNavX 结果首条以 AMM / IPC-* 开头，用于强校验）
-SEARCH_PREFIX = {TYPE_AMM: "TASK", TYPE_IPC: "FIG.", TYPE_PNR: ""}
+SEARCH_PREFIX = {TYPE_AMM: "TASK", TYPE_IPC: "FIG.", TYPE_PNR: "", TYPE_PNR_IPC: ""}
 # 结果卡片应包含的类型标识
-RESULT_MARKER = {TYPE_AMM: "AMM", TYPE_IPC: "IPC-", TYPE_PNR: ""}
+RESULT_MARKER = {TYPE_AMM: "AMM", TYPE_IPC: "IPC-", TYPE_PNR: "", TYPE_PNR_IPC: "PNR"}
 # 输入框占位提示
 TYPE_PLACEHOLDER = {
     TYPE_AMM: "例如 71-13-00-010-010-A",
     TYPE_IPC: "例如 24-21-51-81B",
     TYPE_PNR: "例如 NAS1149F0332P",
+    TYPE_PNR_IPC: "例如 245512-5",
 }
 # HTML pattern 属性用的正则（去掉 Python 的锚点写法，浏览器自带整串匹配）
 # 与 _AMM_RE / _IPC_RE 必须同步，否则前端放行而后端拒绝。
@@ -46,6 +50,7 @@ TYPE_HINT = {
     TYPE_AMM: "格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A",
     TYPE_IPC: "格式：NN-NN-NN-NN[A]，如 24-21-51-81B",
     TYPE_PNR: "件号无固定格式，如 NAS1149F0332P；导出首个 IPC-MF/IF 页面",
+    TYPE_PNR_IPC: "件号无固定格式，如 245512-5；导出该件号的互换性（PNR-IPC）页面",
 }
 
 # AMM：NN-NN-NN-NNN-NNN-X
@@ -70,7 +75,7 @@ def normalize_chapter(raw: str, manual_type: str = "") -> str:
     text = str(raw or "").strip()
     if not text:
         return ""
-    if manual_type == TYPE_PNR:
+    if manual_type in (TYPE_PNR, TYPE_PNR_IPC):
         return text
     text = text.upper()
     # 去掉前缀（TASK / FIG / FIG. / FIG .）
@@ -90,9 +95,10 @@ def validate_chapter(chapter: str, manual_type: str) -> tuple[bool, str]:
     """
     if manual_type not in MANUAL_TYPES:
         return False, f"未知手册类型：{manual_type}"
+    is_part_number = manual_type in (TYPE_PNR, TYPE_PNR_IPC)
     if not chapter:
-        return (False, "件号不能为空" if manual_type == TYPE_PNR else "章节号不能为空")
-    if manual_type == TYPE_PNR:
+        return (False, "件号不能为空" if is_part_number else "章节号不能为空")
+    if is_part_number:
         if len(chapter) < 3:
             return False, f"件号过短（至少 3 个字符），当前为 {chapter}"
         if len(chapter) > 50:
@@ -148,10 +154,15 @@ def search_keyword(chapter: str, manual_type: str) -> str:
 
 
 def result_matches(card_text: str, chapter: str, manual_type: str) -> bool:
-    """校验搜索结果首条是否为期望文档。
+    """校验搜索结果首条是否为期望文档（**语义参考实现**）。
+
+    注意：实际导出路径 `tools/airnav_pdf/browser.py::search_document` 内联了
+    同类校验（工具包独立分发、不 import 本模块），故本函数仅作为口径说明与
+    单测载体，不被生产代码调用。修改校验规则时**两处必须同步**。
 
     实测：AMM 结果以 "AMM 32-42-27-000-001-A - ..." 开头，
-         IPC 结果以 "IPC-MF FIG. 24-21-51-81B - ..." 开头。
+         IPC 结果以 "IPC-MF FIG. 24-21-51-81B - ..." 开头，
+         件号(PNR) 取 IPC-MF/IF，互换性(PNR-IPC) 取 PNR 卡片本身。
     因此要求「类型标识 + 完整章节号」同时出现，避免静默取错文档。
     """
     text = str(card_text or "").upper()
@@ -162,6 +173,9 @@ def result_matches(card_text: str, chapter: str, manual_type: str) -> bool:
         if "PNR" in text:
             return False
         return "IPC-MF" in text or "IPC-IF" in text
+    if manual_type == TYPE_PNR_IPC:
+        # 互换性：必须是 PNR 卡片（右侧面板为该件号的互换性表格）
+        return "PNR" in text
     marker = RESULT_MARKER.get(manual_type, "")
     if marker and marker not in text:
         return False
@@ -188,9 +202,9 @@ def parse_typed_manuals(types: list, chapters: list, labels: list) -> tuple[list
         if not manual_type and not chapter and not label.strip():
             continue
         if manual_type not in MANUAL_TYPES:
-            return [], f"第 {index + 1} 条参考手册：请选择类型（AMM / IPC / 件号）", "manual_type"
+            return [], f"第 {index + 1} 条参考手册：请选择类型（AMM / IPC / 件号 / 互换性）", "manual_type"
         if not chapter:
-            label_text = "件号" if manual_type == TYPE_PNR else "章节号"
+            label_text = "件号" if manual_type in (TYPE_PNR, TYPE_PNR_IPC) else "章节号"
             return [], f"第 {index + 1} 条参考手册：请填写{label_text}", "manual_chapter"
         ok, message = validate_chapter(chapter, manual_type)
         if not ok:
