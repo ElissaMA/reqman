@@ -51,6 +51,11 @@ NAV_TIMEOUT_MS = 60000
 # 此处仅在手工运行且服务器未下发时使用（可用 --airnav-base 覆盖）。
 DEFAULT_AIRNAV_BASE = "http://tp3.sichuanair.com:8000/airnavx"
 
+# Airbus AirNavX 站点访问码 —— 公开的站点口令，非用户隐私凭据。
+# 内置于此保证配置包「下载即用」：用户解压后无需手工创建 .access_code。
+# 环境变量 / .access_code 文件仍可覆盖（临时换码无需改代码）。
+BUILTIN_ACCESS_CODE = "airbus123"
+
 
 def _access_code_candidates() -> list[Path]:
     """凭据文件候选路径，按就近优先排序。
@@ -216,8 +221,8 @@ def _attachment_name(tr_label: str) -> str:
 def get_access_code() -> str:
     """读取 Access code，按序回退；绝不阻塞等待输入（配置包由协议唤起，无 TTY）。
 
-    查找顺序：环境变量 → 脚本同目录 → 上溯两级 → 同机已存的 airnav_research。
-    全部缺失时明确报错并给出手工创建指引，而不是 getpass 挂起。
+    查找顺序：环境变量 → 脚本同目录 → 上溯两级 → 同机已存的 airnav_research
+    → 内置公开访问码。内置值保证「解压即用」，用户无需手工配置。
     """
     env_code = os.environ.get("AIRNAV_ACCESS_CODE", "").strip()
     if env_code:
@@ -234,7 +239,11 @@ def get_access_code() -> str:
         if code:
             return code
 
-    # 候选列表可能为空（如受限环境无法推导脚本目录），此时不能取 locations[0]
+    # 全部缺失时用内置公开访问码（配置包开箱即用）
+    if BUILTIN_ACCESS_CODE:
+        return BUILTIN_ACCESS_CODE.strip()
+
+    # 理论上不可达；保留指引以防常量被清空
     tail = (f"（若本机已运行过 AMRO 登录脚本，可直接把其 "
             f"airnav_research\\.access_code 复制到 {locations[0]}）" if locations else "")
     raise SystemExit(

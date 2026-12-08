@@ -148,16 +148,12 @@ class TestAccessCodeLocation:
         assert tool.get_access_code() == "tool-dir-code"
 
     def test_missing_gives_actionable_error(self, monkeypatch, tmp_path):
-        """全部缺失时应列出可创建路径，而不是越界崩溃。"""
+        """文件全部缺失时回退内置公开码，保证配置包解压即用（不再报错）。"""
         tool = self._tool()
         monkeypatch.delenv("AIRNAV_ACCESS_CODE", raising=False)
         monkeypatch.setattr(tool, "TOOL_DIR", tmp_path / "empty")
-        with pytest.raises(SystemExit) as exc:
-            tool.get_access_code()
-        msg = str(exc.value)
-        assert "未找到 AirNavX Access code" in msg
-        assert ".access_code" in msg
-        assert "AIRNAV_ACCESS_CODE" in msg
+        monkeypatch.setattr(tool, "_access_code_candidates", list)
+        assert tool.get_access_code() == tool.BUILTIN_ACCESS_CODE
 
 
 class TestManualPageCompatibility:
@@ -514,9 +510,11 @@ class TestManualMetaSingleSource:
     def test_python_is_the_source(self):
         from reqman.services import manual_chapter as mc
 
+        # 件号(PNR) 无格式约束，故不在 HTML_PATTERN 中；但必须有三类提示与占位
+        assert set(mc.MANUAL_TYPES) == {"AMM", "IPC", "PNR"}
         assert set(mc.HTML_PATTERN) == {"AMM", "IPC"}
-        assert set(mc.TYPE_HINT) == {"AMM", "IPC"}
-        assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC"}
+        assert set(mc.TYPE_HINT) == {"AMM", "IPC", "PNR"}
+        assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC", "PNR"}
 
     def test_template_has_no_hardcoded_regex(self):
         """模板不得再硬编码正则字面量。"""

@@ -261,26 +261,50 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
         cards.first.wait_for(state="visible", timeout=timeout_ms)
     except Exception as exc:
         raise RuntimeError(
-            f"搜索无结果（该章节号在 AirNavX 中未收录或未建索引）：{keyword}"
+            f"搜索无结果（该手册在 AirNavX 中未收录或未建索引）：{keyword}"
         ) from exc
-    first_text = (cards.first.inner_text() or "").replace("\n", " ")
-    upper = first_text.upper()
-    marker = _TYPE_MARKER.get(manual_type, "")
-    want = chapter.replace(" ", "").upper()
-    if (marker and marker not in upper) or want not in upper.replace(" ", ""):
-        raise RuntimeError(f"首条结果与章节号不匹配（{chapter}）：{first_text[:90]}")
+
+    # 选目标卡片：AMM/IPC 取首条并强校验；件号跳过滤 PNR，取首个 IPC-MF/IF。
+    target = None
+    if manual_type == "PNR":
+        target = _pick_pnr_target(cards, chapter)
+    else:
+        first_text = (cards.first.inner_text() or "").replace("\n", " ")
+        upper = first_text.upper()
+        marker = _TYPE_MARKER.get(manual_type, "")
+        want = chapter.replace(" ", "").upper()
+        if (marker and marker not in upper) or want not in upper.replace(" ", ""):
+            raise RuntimeError(f"首条结果与章节号不匹配（{chapter}）：{first_text[:90]}")
+        target = cards.first
 
     # 点卡片打开文档（同页，保持 wc/tailNumber），不再自行拼 document URL。
     # 卡片 id 即文档 itemId，返回给调用方拼附件地址。
-    doc_item = (cards.first.get_attribute("id") or "").strip()
+    doc_item = (target.get_attribute("id") or "").strip()
     if not doc_item:
         raise RuntimeError("搜索结果卡片缺少文档标识（id），无法定位附件")
-    cards.first.click()
+    target.click()
     # 同页点击是 Angular 内部切换：实测 URL 与标题都不变（仍是 Search : ...），
     # 唯一可靠的判据是 READY_JS 的「正文 + Print 按钮」同时就绪（约 0.4s）。
     # 曾误用「标题变化」判断，导致每份手册空等满 20s 超时。
     wait_task_ready(page, 15000)
     return doc_item
+
+
+def _pick_pnr_target(cards, part_number: str):
+    """件号搜索：跳过 PNR/SM 结果，返回首个 IPC-MF / IPC-IF 卡片。
+
+    实测同一件号返回 20 条，其中 PNR 占 3-10 条且排在最前；
+    IPC-MF/IF 稳定有 10+ 条。用户要求导出 IPC 页面而非 PNR 页。
+    """
+    total = cards.count()
+    for index in range(total):
+        text = cards.nth(index).inner_text() or ""
+        if "IPC-MF" in text or "IPC-IF" in text:
+            return cards.nth(index)
+    raise RuntimeError(
+        f"件号仅返回 PNR 结果，未找到 IPC-MF/IF 页面：{part_number}"
+        f"（共 {total} 条结果）"
+    )
 
 
 def print_document_pdf(page, pdf_path, timeout_ms: int = 30000) -> None:

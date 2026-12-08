@@ -2,8 +2,6 @@
 import sys
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
 
@@ -22,16 +20,12 @@ class TestNoLocalCredentialDependency:
         return tool
 
     def test_get_access_code_handles_empty_candidates(self, monkeypatch):
-        """候选列表为空时应给友好提示，不能抛 IndexError。"""
+        """候选列表为空时回退内置公开码，不能抛 IndexError。"""
 
         tool = self._tool()
         monkeypatch.delenv("AIRNAV_ACCESS_CODE", raising=False)
         monkeypatch.setattr(tool, "_access_code_candidates", list)
-        with pytest.raises(SystemExit) as exc:
-            tool.get_access_code()
-        msg = str(exc.value)
-        assert "未找到 AirNavX Access code" in msg
-        assert "AIRNAV_ACCESS_CODE" in msg
+        assert tool.get_access_code() == tool.BUILTIN_ACCESS_CODE
 
     def test_get_access_code_reads_env(self, monkeypatch):
         """环境变量优先，便于 CI 注入。"""

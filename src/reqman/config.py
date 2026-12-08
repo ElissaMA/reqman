@@ -89,7 +89,7 @@ MAX_CONTENT_LENGTH: int = 16 * 1024 * 1024
 #   第一位（主版本）仅用户决定
 #   第二位（大功能）改动前提示用户确认
 #   第三位（小版本）每次提交自动 +1
-VERSION: str = "3.8.3"
+VERSION: str = "3.9.0"
 
 # 自动创建必要目录
 DB_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -124,9 +124,14 @@ OUTPUT_DIR: Path = BASE_DIR / os.getenv("OUTPUT_DIR", "output")
 AIRNAV_BASE_URL: str = os.getenv(
     "AIRNAV_BASE_URL", "http://tp3.sichuanair.com:8000/airnavx").rstrip("/")
 # Access code 凭据来源（服务器构建配置工具包时打进包根，用户解压即可用）。
-# 优先环境变量，其次项目根 .access_code（该文件已被 .gitignore 忽略，不会入库）。
+# 查找优先级：环境变量 > 项目根 .access_code > 下方内置值。
+# 内置值让配置工具包「下载即用」，用户无需手工创建凭据文件。
 AIRNAV_ACCESS_CODE: str = os.getenv("AIRNAV_ACCESS_CODE", "")
 AIRNAV_ACCESS_CODE_FILE: Path = BASE_DIR / ".access_code"
+# Airbus AirNavX 站点访问码 —— 公开的站点口令，非用户隐私凭据，
+# 内置于此以避免用户每次下载配置包后仍需手工放 .access_code。
+# 环境变量与 .access_code 仍可覆盖它（便于临时换码，无需改代码）。
+AIRNAV_ACCESS_CODE_BUILTIN: str = "airbus123"
 
 # 自动创建 cookie 目录
 AMRO_COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)

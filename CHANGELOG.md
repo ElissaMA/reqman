@@ -6,7 +6,17 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.8.3] - Unreleased
+## [3.9.0] - Unreleased
+
+- feat: 配置工具包内置 AirNavX 访问码 airbus123（公开站点口令，非用户隐私），解压即用、无需手工创建 .access_code；查找优先级仍为 环境变量 > .access_code > 内置值，便于临时换码
+- feat: 工卡与工卡组列表新增「手册数」列，显示参考手册条数并支持搜索；同步调整 AppFilter 的 data-col 与空状态 colspan，避免筛选/排序错位
+- feat: 参考手册新增「件号」类型——无格式强约束（仅校验非空、长度 3-50、无控制字符），搜索后跳过 PNR 结果、导出首个 IPC-MF/IF 页面；流程与章节号一致，沿用既有选机校验（reg/msn/fsn 齐全 + tailNumber 生效）
+- fix: 前端类型联动不再把件号回退到 AMM 的 pattern，否则合法件号会被格式校验拦下
+
+> 实测件号搜索：同一件号返回 20 条，PNR 占 3-10 条且排在最前，IPC-MF/IF 稳定 10+ 条；
+> 导出的是 IPC 明细+插图页（含该件号），非 PNR 页。已验证 NAS1149F0332P(269KB)、MS21042-3(200KB)。
+
+## [3.8.3] - 2026-12-08
 
 - fix: CI 失败——`test_export_category_survives_worker_crash` 调用 `export_category` 时内部 `get_access_code()` 在无凭据环境抛 SystemExit；本地有 `.access_code` 故一直通过，CI 无该文件必然失败。测试改为注入凭据桩，不再依赖本机环境
 - fix: `get_access_code()` 在候选路径列表为空时 `locations[0]` 抛 IndexError；改为条件拼接提示语（受限环境/容器下的真实崩溃路径）

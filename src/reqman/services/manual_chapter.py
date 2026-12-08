@@ -22,18 +22,21 @@ import re
 # 文档类型
 TYPE_AMM = "AMM"
 TYPE_IPC = "IPC"
-MANUAL_TYPES = (TYPE_AMM, TYPE_IPC)
+TYPE_PNR = "PNR"          # 件号：搜索后取首个非 PNR 结果（IPC-MF / IPC-IF 页面）
+MANUAL_TYPES = (TYPE_AMM, TYPE_IPC, TYPE_PNR)
 # 搜索时使用的前缀（AirNavX 结果首条以 AMM / IPC-* 开头，用于强校验）
-SEARCH_PREFIX = {TYPE_AMM: "TASK", TYPE_IPC: "FIG."}
+SEARCH_PREFIX = {TYPE_AMM: "TASK", TYPE_IPC: "FIG.", TYPE_PNR: ""}
 # 结果卡片应包含的类型标识
-RESULT_MARKER = {TYPE_AMM: "AMM", TYPE_IPC: "IPC-"}
+RESULT_MARKER = {TYPE_AMM: "AMM", TYPE_IPC: "IPC-", TYPE_PNR: ""}
 # 输入框占位提示
 TYPE_PLACEHOLDER = {
     TYPE_AMM: "例如 71-13-00-010-010-A",
     TYPE_IPC: "例如 24-21-51-81B",
+    TYPE_PNR: "例如 NAS1149F0332P",
 }
 # HTML pattern 属性用的正则（去掉 Python 的锚点写法，浏览器自带整串匹配）
 # 与 _AMM_RE / _IPC_RE 必须同步，否则前端放行而后端拒绝。
+# PNR 无格式约束，故不设 pattern。
 HTML_PATTERN = {
     TYPE_AMM: r"\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Za-z]",
     TYPE_IPC: r"\d{2}-\d{2}-\d{2}-\d{2}[A-Za-z]?",
@@ -42,6 +45,7 @@ HTML_PATTERN = {
 TYPE_HINT = {
     TYPE_AMM: "格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A",
     TYPE_IPC: "格式：NN-NN-NN-NN[A]，如 24-21-51-81B",
+    TYPE_PNR: "件号无固定格式，如 NAS1149F0332P；导出首个 IPC-MF/IF 页面",
 }
 
 # AMM：NN-NN-NN-NNN-NNN-X
@@ -49,18 +53,26 @@ _AMM_RE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Z]$")
 # IPC：NN-NN-NN-NN[A]（末段字母可选）
 _IPC_RE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{2}[A-Z]?$")
 
-def normalize_chapter(raw: str) -> str:
-    """把用户输入归一化为纯章节号（不含 TASK/FIG 前缀）。
+def normalize_chapter(raw: str, manual_type: str = "") -> str:
+    """把用户输入归一化为可搜索的编号。
+
+    章节号（AMM/IPC）会去掉 TASK/FIG 前缀与所有空白、转大写；
+    件号（PNR）只去首尾空白——件号里的连字符、点、空格都有语义，
+    且实测 AirNavX 搜索大小写无关，保留原样更友好。
 
     容错场景（实测来自真实 Excel）：
         "TASK 71-13-00-010-010-A"  -> "71-13-00-010-010-A"
         "FIG. 24-21-51-81B"        -> "24-21-51-81B"
         "FIG . 72-31-12-80"        -> "72-31-12-80"   ← 点号前有空格
         "  71-13-00-010-010-a "    -> "71-13-00-010-010-A"
+        "  NAS1149F0332P  "        -> "NAS1149F0332P"（PNR）
     """
-    text = str(raw or "").strip().upper()
+    text = str(raw or "").strip()
     if not text:
         return ""
+    if manual_type == TYPE_PNR:
+        return text
+    text = text.upper()
     # 去掉前缀（TASK / FIG / FIG. / FIG .）
     text = re.sub(r"^\s*(TASK|FIG)\s*\.?\s*", "", text)
     # 移除所有空白（应对 "FIG . 72-31-12-80"、"71 - 13 - 00" 等）
@@ -71,11 +83,23 @@ def normalize_chapter(raw: str) -> str:
 
 
 def validate_chapter(chapter: str, manual_type: str) -> tuple[bool, str]:
-    """校验章节号是否符合该类型的格式。返回 (是否合法, 错误说明)。"""
+    """校验编号是否符合该类型的规则。返回 (是否合法, 错误说明)。
+
+    AMM / IPC 校验严格格式；PNR 只做基础校验（非空、长度、无控制字符），
+    因为件号体系繁杂（NAS1149F0332P / MS21042-3 / 856A2664G01-FZC）。
+    """
     if manual_type not in MANUAL_TYPES:
         return False, f"未知手册类型：{manual_type}"
     if not chapter:
-        return False, "章节号不能为空"
+        return (False, "件号不能为空" if manual_type == TYPE_PNR else "章节号不能为空")
+    if manual_type == TYPE_PNR:
+        if len(chapter) < 3:
+            return False, f"件号过短（至少 3 个字符），当前为 {chapter}"
+        if len(chapter) > 50:
+            return False, f"件号过长（最多 50 个字符），当前 {len(chapter)} 个字符"
+        if any(ord(ch) < 32 for ch in chapter):
+            return False, "件号不能包含控制字符"
+        return True, ""
     if manual_type == TYPE_AMM:
         if _AMM_RE.match(chapter):
             return True, ""
@@ -119,7 +143,7 @@ def search_keyword(chapter: str, manual_type: str) -> str:
     章节号必须完整——截断会命中 AWM/TEM 等无关文档。
     """
     prefix = SEARCH_PREFIX.get(manual_type, "")
-    chapter = normalize_chapter(chapter)
+    chapter = normalize_chapter(chapter, manual_type)
     return f"{prefix} {chapter}".strip() if prefix else chapter
 
 
@@ -133,6 +157,11 @@ def result_matches(card_text: str, chapter: str, manual_type: str) -> bool:
     text = str(card_text or "").upper()
     if not text:
         return False
+    if manual_type == TYPE_PNR:
+        # 件号：结果必须是 IPC-MF / IPC-IF，而非 PNR 页
+        if "PNR" in text:
+            return False
+        return "IPC-MF" in text or "IPC-IF" in text
     marker = RESULT_MARKER.get(manual_type, "")
     if marker and marker not in text:
         return False
@@ -154,14 +183,15 @@ def parse_typed_manuals(types: list, chapters: list, labels: list) -> tuple[list
         label = (labels[index] if index < len(labels) else "") or ""
 
         manual_type = raw_type.strip().upper()
-        chapter = normalize_chapter(raw_chapter)
+        chapter = normalize_chapter(raw_chapter, manual_type)
         # 整行都空 -> 跳过（允许留空行）
         if not manual_type and not chapter and not label.strip():
             continue
         if manual_type not in MANUAL_TYPES:
-            return [], f"第 {index + 1} 条参考手册：请选择类型（AMM 或 IPC）", "manual_type"
+            return [], f"第 {index + 1} 条参考手册：请选择类型（AMM / IPC / 件号）", "manual_type"
         if not chapter:
-            return [], f"第 {index + 1} 条参考手册：请填写章节号", "manual_chapter"
+            label_text = "件号" if manual_type == TYPE_PNR else "章节号"
+            return [], f"第 {index + 1} 条参考手册：请填写{label_text}", "manual_chapter"
         ok, message = validate_chapter(chapter, manual_type)
         if not ok:
             return [], f"第 {index + 1} 条参考手册：{message}", "manual_chapter"

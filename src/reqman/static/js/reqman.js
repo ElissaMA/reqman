@@ -684,8 +684,10 @@ window.reqmanSyncManualPattern = function (selectEl) {
     if (!input) return;
     var type = (selectEl.value || 'AMM').toUpperCase();
     var all = reqmanManualMeta();
-    var meta = all[type] || all.AMM || {};
+    // 不得回退到 AMM：件号(PNR) 无格式约束，套用 AMM 正则会把合法件号拦下
+    var meta = all[type] || {};
     if (meta.pattern) input.setAttribute('pattern', meta.pattern);
+    else input.removeAttribute('pattern');
     if (meta.placeholder) input.setAttribute('placeholder', meta.placeholder);
     if (meta.hint) input.setAttribute('title', meta.hint);
     // 切换后旧值可能不符新格式，即时提示而非静默

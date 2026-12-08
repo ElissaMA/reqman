@@ -273,21 +273,27 @@ def _start_login_bat() -> str:
 
 
 def _resolve_access_code() -> str:
-    """取要打进配置包的 AirNavX 凭据：环境变量优先，其次项目根 .access_code。
+    """取要打进配置包的 AirNavX 凭据。
 
-    打进包根后用户解压即可直接导出，无需自己新建凭据文件。
-    未配置时返回空串——不阻断打包，由本地工具按候选路径继续查找。
+    优先级：环境变量 > 项目根 .access_code > 内置公开访问码。
+    内置值保证用户下载配置包后「解压即用」，无需手工创建凭据文件。
     """
-    from ..config import AIRNAV_ACCESS_CODE, AIRNAV_ACCESS_CODE_FILE
+    from ..config import (
+        AIRNAV_ACCESS_CODE,
+        AIRNAV_ACCESS_CODE_BUILTIN,
+        AIRNAV_ACCESS_CODE_FILE,
+    )
 
     if AIRNAV_ACCESS_CODE.strip():
         return AIRNAV_ACCESS_CODE.strip()
     try:
         if AIRNAV_ACCESS_CODE_FILE.is_file():
-            return AIRNAV_ACCESS_CODE_FILE.read_text(encoding="utf-8").strip()
+            code = AIRNAV_ACCESS_CODE_FILE.read_text(encoding="utf-8").strip()
+            if code:
+                return code
     except OSError:
         pass
-    return ""
+    return AIRNAV_ACCESS_CODE_BUILTIN.strip()
 
 
 def build_toolkit(server_url: str) -> bytes:

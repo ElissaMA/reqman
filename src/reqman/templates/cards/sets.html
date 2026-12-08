@@ -37,7 +37,8 @@
                         <th class="text-center"></th>
                         <th class="text-center"><input class="form-control form-control-sm" placeholder="搜索工具名称/件号..." onkeyup="AppFilter.filter('fTool')" id="fTool"></th>
                         <th class="text-center"><input class="form-control form-control-sm" placeholder="搜索航材名称/件号..." onkeyup="AppFilter.filter('fMat')" id="fMat"></th>
-                        <th><select class="form-select form-select-sm" id="fLogDate" data-date-col="6" onchange="AppFilter.filter('fLogDate')">
+                        <th class="text-center"><input class="form-control form-control-sm" placeholder="搜索手册..." onkeyup="AppFilter.filter('fMan')" id="fMan"></th>
+                        <th><select class="form-select form-select-sm" id="fLogDate" data-date-col="7" onchange="AppFilter.filter('fLogDate')">
                             <option value="">全部时间</option>
                             <option value="1">近一个月</option>
                             <option value="3">近3个月</option>
@@ -52,7 +53,8 @@
                         <th class="text-center">工卡数</th>
                         <th class="text-center">工具数</th>
                         <th class="text-center">航材数</th>
-                        <th style="width:120px" class="sortable text-center" data-col="6" onclick="AppFilter.sort(document.getElementById('setTable'),6)">新建/编辑日期 <span class="sort-arrow" data-dir="desc">▼</span></th>
+                        <th class="text-center">手册数</th>
+                        <th style="width:120px" class="sortable text-center" data-col="7" onclick="AppFilter.sort(document.getElementById('setTable'),7)">新建/编辑日期 <span class="sort-arrow" data-dir="desc">▼</span></th>
                         <th style="width:120px" class="text-center">操作</th>
                     </tr>
                 </thead>
@@ -67,6 +69,7 @@
                         <td class="text-center">{{ card_counts.get(set.id, 0) }}</td>
                         <td class="text-center" data-search-text="{% for t in set.tools %}{{ t.device_name }} {{ t.part_number or '' }} {% endfor %}">{{ set.tools|length }}</td>
                         <td class="text-center" data-search-text="{% for m in set.materials %}{{ m.material_name }} {{ m.part_number or '' }} {% endfor %}">{{ set.materials|length }}</td>
+                        <td class="text-center" data-search-text="{% for m in set.manuals %}{{ m.type }} {{ m.chapter }} {{ m.label or '' }} {% endfor %}">{{ set.manuals|length }}</td>
                         <td class="text-center">{{ set.log_time or '—' }}</td>
                         <td class="text-center text-nowrap" onclick="event.stopPropagation()">
                             <div class="table-action">
@@ -77,7 +80,7 @@
                     </tr>
                 {% endfor %}
                 {% else %}
-                    {{ list.empty_state('暂无工卡组，点击右上角新增', '/card/sets/new', '新增工卡组', colspan=8, open_modal=True) }}
+                    {{ list.empty_state('暂无工卡组，点击右上角新增', '/card/sets/new', '新增工卡组', colspan=9, open_modal=True) }}
                 {% endif %}
                 </tbody>
             </table>

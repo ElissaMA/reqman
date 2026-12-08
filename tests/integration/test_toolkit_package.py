@@ -83,16 +83,20 @@ class TestToolkitContents:
         但仍不允许散落到脚本/README 中（避免误传或日志泄漏）。
         """
         zf, _ = toolkit
-        secret_file = ROOT / ".access_code"
-        if not secret_file.is_file():
-            pytest.skip("无 .access_code 可对照")
-        secret = secret_file.read_text(encoding="utf-8").strip()
-        for name in zf.namelist():
-            content = zf.read(name).decode("utf-8", errors="ignore")
-            if name == ".access_code":
-                assert content.strip() == secret
+        from reqman.config import AIRNAV_ACCESS_CODE_BUILTIN
+
+        # 内置码是公开站点口令（已随代码公开），允许出现在读取它的脚本里；
+        # 但不得散落到 README / 说明文档等载体（避免被当作敏感信息误传）。
+        allowed = {".access_code", "main.py"}
+        files = zf.namelist()
+        assert ".access_code" in files, "包根必须带凭据文件，保证解压即用"
+        assert zf.read(".access_code").decode("utf-8").strip() == AIRNAV_ACCESS_CODE_BUILTIN
+        for name in files:
+            if name in allowed:
                 continue
-            assert secret not in content, f"凭据散落到 {name}，应只在包根 .access_code"
+            content = zf.read(name).decode("utf-8", errors="ignore")
+            assert AIRNAV_ACCESS_CODE_BUILTIN not in content, \
+                f"凭据散落到 {name}，应只在 .access_code 与 main.py"
 
     def test_requirements_match_declared_deps(self, toolkit):
         zf, _ = toolkit
