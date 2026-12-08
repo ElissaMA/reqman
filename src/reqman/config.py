@@ -89,7 +89,7 @@ MAX_CONTENT_LENGTH: int = 16 * 1024 * 1024
 #   第一位（主版本）仅用户决定
 #   第二位（大功能）改动前提示用户确认
 #   第三位（小版本）每次提交自动 +1
-VERSION: str = "3.9.0"
+VERSION: str = "3.9.1"
 
 # 自动创建必要目录
 DB_FILE.parent.mkdir(parents=True, exist_ok=True)

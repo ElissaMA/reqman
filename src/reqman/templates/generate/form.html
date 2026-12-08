@@ -35,6 +35,22 @@
     <div class="page-actions"><span class="page-count">工作包 {{ package_id }}</span><a href="/upload" class="btn btn-outline-secondary btn-sm">返回工作包</a></div>
 </header>
 
+{# 下载操作区置于表头下方，新增/撤销/工具/航材等长表格之前，便于随时取用 #}
+<div class="preview-actions-bar">
+    <span class="preview-actions-label">导出</span>
+    <div class="preview-actions">
+        <button type="button" form="generateForm" class="btn-download" onclick="return confirmGen(event)">下载需求单</button>
+        <button type="button" class="btn-download" onclick="downloadReminder()">下载提醒单</button>
+        <button type="button" class="btn-download" onclick="downloadPkgVersionReport('{{ package_id }}')">下载工卡改版清单</button>
+        <button type="button" class="btn-download" onclick="downloadChecklist('/generate/tool-list')">下载工具借用清单</button>
+        <button type="button" class="btn-download" onclick="downloadChecklist('/generate/chemical-list')">下载开封航化借用清单</button>
+        <div class="dropdown d-inline-block">
+            <button type="button" class="btn-download dropdown-toggle" id="manualExportBtn" data-bs-toggle="dropdown" aria-expanded="false">下载参考手册</button>
+            <ul class="dropdown-menu" id="manualCategoryMenu" aria-labelledby="manualExportBtn"></ul>
+        </div>
+    </div>
+</div>
+
 <div class="card preview-summary">
     <div class="card-header"><div><h2>工作包信息</h2><p class="section-description">导出前可修改以下基础字段。</p></div><span class="page-count">预览状态</span></div>
     <div class="card-body"><form method="POST" action="/generate" id="generateForm"><input type="hidden" name="package_id" value="{{ package_id }}"><div class="row g-3"><div class="col-md-3"><label class="form-label" for="genReg">机号</label><input type="text" class="form-control form-control-sm" name="reg" id="genReg" value="{{ aircraft_info.reg }}"></div><div class="col-md-3"><label class="form-label" for="genType">机型</label><input type="text" class="form-control form-control-sm" name="aircraft_type" id="genType" value="{{ aircraft_info.type }}"></div><div class="col-md-3"><label class="form-label" for="genDate">日期</label><input type="text" class="form-control form-control-sm" name="date" id="genDate" value="{{ aircraft_info.date or now.strftime('%Y-%m-%d') }}"></div><div class="col-md-3"><label class="form-label" for="genDescription">定检描述</label><input type="text" class="form-control form-control-sm" name="description" id="genDescription" value="{{ aircraft_info.description }}"></div></div></form></div>
@@ -70,17 +86,6 @@
     <div class="card-body p-0"><div class="table-responsive"><table class="table table-bordered table-sm mb-0"><thead><tr><th>定检专业（备用）</th><th>航材名称</th><th>件号</th><th>工作名称</th><th>数量</th><th>备注</th><th>库存情况</th><th>调配数量</th><th>MCC调配反馈</th></tr></thead><tbody>{% if spare_groups %}{% for category, items in spare_groups %}{% for s in items %}<tr>{% if loop.first %}<td rowspan="{{ items|length }}" class="text-center fw-bold align-middle">{{ category }}</td>{% endif %}<td>{{ s.material_name or s.device_name or '' }}</td><td>{{ s.part_number }}</td><td>{{ work_name(s) }}</td><td>{{ s.quantity }}</td><td>{{ remark_display(s) }}</td><td class="bg-light text-center small"></td><td class="bg-light text-center small"></td><td class="bg-light text-center small"></td></tr>{% endfor %}{% endfor %}{% else %}{% for category in categories %}<tr><td class="text-center fw-bold align-middle">{{ category }}</td><td class="text-muted">暂无</td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td></tr>{% endfor %}{% endif %}</tbody></table></div></div>
 </div>
 
-<div class="form-actions preview-actions">
-    <button type="button" form="generateForm" class="btn-download" onclick="return confirmGen(event)">下载需求单</button>
-    <button type="button" class="btn-download" onclick="downloadReminder()">下载提醒单</button>
-    <button type="button" class="btn-download" onclick="downloadPkgVersionReport('{{ package_id }}')">下载工卡改版清单</button>
-    <button type="button" class="btn-download" onclick="downloadChecklist('/generate/tool-list')">下载工具借用清单</button>
-    <button type="button" class="btn-download" onclick="downloadChecklist('/generate/chemical-list')">下载开封航化借用清单</button>
-    <div class="dropdown d-inline-block">
-        <button type="button" class="btn-download dropdown-toggle" id="manualExportBtn" data-bs-toggle="dropdown" aria-expanded="false">下载参考手册</button>
-        <ul class="dropdown-menu" id="manualCategoryMenu" aria-labelledby="manualExportBtn"></ul>
-    </div>
-</div>
 {# 未安装时的内联提示：不打断操作，随点击出现 #}
 <div id="manualToolkitHint" class="inline-hint" style="display:none" role="status" aria-live="polite">
     <span class="inline-hint-mark" aria-hidden="true">i</span>

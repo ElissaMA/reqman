@@ -348,6 +348,39 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .form-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--rm-line); }
 .form-section-heading h2, .form-section-heading h3 { margin: 0; color: var(--rm-navy-900); font-size: 16px; font-weight: 750; }
 .form-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rm-line); }
+
+/* 需求单预览：下载操作条置于表头下方，避免长表格滚到底才能导出 */
+.preview-actions-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    background: var(--rm-surface);
+    border: 1px solid var(--rm-line);
+    border-radius: var(--rm-radius-md);
+    /* 不做 sticky：body 为 overflow:hidden auto，sticky 无法生效（实测）。
+       按钮已置于页面顶部，无需吸顶。 */
+}
+
+.preview-actions-label {
+    color: var(--rm-muted);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .04em;
+}
+
+.preview-actions-bar .preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+@media (max-width: 767.98px) {
+    .preview-actions-bar .preview-actions { width: 100%; }
+}
 .selected-cards-area { min-height: 62px; background: #f8fafc; }
 .card-picker { max-height: 300px; overflow: auto; border: 1px solid var(--rm-line); border-radius: var(--rm-radius-sm); }
 .card-picker thead { position: sticky; top: 0; z-index: 1; }
