@@ -262,11 +262,21 @@ def card_reference_search():
 
 @cards_bp.route("/card/<int:card_id>")
 def card_detail(card_id):
-    """工卡详情 (AJAX)"""
+    """工卡详情 (AJAX)
+
+    列表页以前把整表数据内嵌到页面里查记录，现已统一改为按 ID 取详情；
+    所属工卡组名不在卡记录上（卡只存 set_id），这里补上供详情展示。
+    作废卡同样走本接口，作废信息（cancelled/cancelled_at）随记录原样返回。
+    """
     try:
-        card = current_app.extensions['card_service'].get_card(card_id)
+        service = current_app.extensions['card_service']
+        card = service.get_card(card_id)
         if not card:
             return api_error("工卡不存在", "NOT_FOUND", 404)
+        set_id = card.get("set_id")
+        if set_id:
+            card_set = service.get_card_set(set_id)
+            card["set_name"] = (card_set or {}).get("name", "")
         return api_success(data=card)
     except Exception:
         logger.exception("获取工卡详情失败")

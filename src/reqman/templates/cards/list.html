@@ -118,112 +118,10 @@
     </div>
 </div>
 
-<div class="modal fade" id="detailModal" tabindex="-1">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
-        <div class="modal-header">
-            <h5 class="modal-title">工卡详情</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-        </div>
-        <div class="modal-body" id="detailContent"><p class="text-muted">点击行加载...</p></div>
-        <div class="modal-footer">
-            <button type="button" class="btn btn-outline-primary btn-sm" id="detailEditBtn">编辑</button>
-            <button type="button" class="btn btn-outline-danger btn-sm" id="detailDeleteBtn">删除</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
-        </div>
-    </div></div>
-</div>
-
 {% endblock %}
 
 {% block scripts %}
 <script>
-var cards = [{% for card in cards %}{{ card|tojson }}{% if not loop.last %},{% endif %}{% endfor %}];
-
-function showDetail(id) {
-    var d = cards.find(function(card) { return card.id === id; });
-    if (!d) return;
-    // 顶部总确认横幅
-    var h = '<div class="d-flex justify-content-between align-items-center p-2 rounded mb-3 '
-        + (d.card_ok ? 'bg-success-subtle' : 'bg-danger-subtle') + '">'
-        + '<span class="small"><strong>工卡数据已确认</strong> '
-        + (d.card_ok ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-danger">未确认</span>')
-        + '</span></div>';
-    // 基本信息
-    h += '<div class="row g-3 mb-3">'
-        + '<div class="col-md-3"><label class="form-label small">工卡号</label><div><strong>' + escapeHtml(d.task_code) + '</strong></div></div>'
-        + '<div class="col-md-5"><label class="form-label small">工卡描述</label><div>' + (escapeHtml(d.task_name) || '—') + '</div></div>'
-        + '<div class="col-md-2"><label class="form-label small">专业</label><div>' + (escapeHtml(d.category) || '—') + '</div></div>'
-        + '<div class="col-md-2"><label class="form-label small">类型</label><div>' + (escapeHtml(d.task_type) || '—') + '</div></div>'
-        + '</div>';
-    h += '<div class="mb-3"><label class="form-label small">所属工卡组</label><div>' + (escapeHtml(d.set_name) || '—') + '</div></div>';
-    h += '<div class="mb-3"><label class="form-label small">编写日期</label><div>' + ((escapeHtml(d.write_date) || '').slice(0, 10) || '—') + '</div></div>';
-    // 提醒区块（类型 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F514; 提醒类型</label><div>'
-        + (escapeHtml(d.reminder_type) || '无') + '</div></div>';
-    h += '<span class="small text-muted">提醒确认状态：'
-        + (d.reminder_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span>';
-    // 工具区块（清单 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F527; 工具清单</label>';
-    if (d.tools && d.tools.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th>设备名称</th><th>件号</th><th>数量</th><th>备注</th><th>使用类型</th></tr></thead><tbody>';
-        d.tools.forEach(function(t) {
-            h += '<tr><td>' + (escapeHtml(t.device_name)||'') + '</td><td>' + (escapeHtml(t.part_number)||'') + '</td><td>' + (escapeHtml(t.quantity)||'') + '</td><td>' + (escapeHtml(t.remark)||'') + '</td><td>' + (escapeHtml(t.usage_type)||'') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">工具清单：无</p>';
-    }
-    h += '<span class="small text-muted">工具确认状态：'
-        + (d.tools_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span></div>';
-    // 航材区块（清单 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4E6; 航材清单</label>';
-    if (d.materials && d.materials.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th>航材名称</th><th>件号</th><th>数量</th><th>备注</th><th>使用类型</th></tr></thead><tbody>';
-        d.materials.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(m.material_name)||'') + '</td><td>' + (escapeHtml(m.part_number)||'') + '</td><td>' + (escapeHtml(m.quantity)||'') + '</td><td>' + (escapeHtml(m.remark)||'') + '</td><td>' + (escapeHtml(m.usage_type)||'') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">航材清单：无</p>';
-    }
-    h += '<span class="small text-muted">航材确认状态：'
-        + (d.materials_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span></div>';
-    // 参考手册区块（只读展示 类型/章节号/标题）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4D6; 参考手册</label>';
-    if (d.manuals && d.manuals.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:14%">类型</th><th style="width:44%">章节号</th><th style="width:42%">标题</th></tr></thead><tbody>';
-        d.manuals.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(reqmanManualLabel(m.type)) || '—') + '</td>'
-               + '<td class="text-break small font-monospace">' + (escapeHtml(m.chapter) || '—') + '</td>'
-               + '<td class="text-break small">' + (escapeHtml(m.label) || '—') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">参考手册：无</p>';
-    }
-    h += '</div>';
-    // 底部备注
-    h += '<div class="mb-0"><label class="form-label small fw-bold">备注</label><div class="text-muted">'
-        + (escapeHtml(d.remark) || '—') + '</div></div>';
-    document.getElementById('detailContent').innerHTML = h;
-    // 编辑/删除只在查看弹窗底部提供：编辑是进入编辑页的唯一入口
-    var editBtn = document.getElementById('detailEditBtn');
-    editBtn.onclick = function () { ListUI.openEditor('/card/' + d.id + '/edit'); };
-    var delBtn = document.getElementById('detailDeleteBtn');
-    delBtn.setAttribute('data-url', '/card/' + d.id + '/delete');
-    delBtn.setAttribute('data-id', d.id);
-    delBtn.setAttribute('data-confirm', '确认删除工卡 ' + (d.task_code || '') + '？');
-    delBtn.onclick = function () {
-        var el = document.getElementById('detailModal');
-        var inst = bootstrap.Modal.getInstance(el);
-        if (inst) inst.hide();
-        ListUI.delFrom(this);
-    };
-    new bootstrap.Modal(document.getElementById('detailModal')).show();
-}
 
 ['fCode:0','fDesc:1','fCat:2','fReminder:3','fType:4','fSet:5','fTool:7','fMat:8','fMan:9'].forEach(function(p) {
     var id = p.split(':')[0], col = p.split(':')[1];
@@ -337,14 +235,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 return;
             }
             var row = ev.target.closest('tr.card-row');
-            if (row) showDetail(parseInt(row.getAttribute('data-id'), 10));
+            if (row) ReqManDetail.open('card', parseInt(row.getAttribute('data-id'), 10));
         });
         tbl.addEventListener('keydown', function(ev) {
             if (ev.key !== 'Enter' && ev.key !== ' ') return;
             var row = ev.target.closest('tr.card-row');
             if (!row) return;
             ev.preventDefault();
-            showDetail(parseInt(row.getAttribute('data-id'), 10));
+            ReqManDetail.open('card', parseInt(row.getAttribute('data-id'), 10));
         });
     }
 });

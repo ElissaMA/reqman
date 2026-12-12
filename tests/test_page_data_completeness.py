@@ -22,23 +22,41 @@ def _read(rel: str) -> str:
     return (TEMPLATES / rel).read_text(encoding="utf-8")
 
 
-class TestDetailModalBlocks:
-    """详情弹窗必须含工具/航材/参考手册三块展示位，并读取对应数据字段。
+JS_DIR = Path(__file__).resolve().parents[1] / "src" / "reqman" / "static" / "js"
 
-    只验证「模板有位置且读对了字段」，不验证取值——取值由契约测试覆盖。
+
+def _detail_js() -> str:
+    """详情渲染已统一到 detail.js（各清单页与日志页共用同一份）。"""
+    return (JS_DIR / "detail.js").read_text(encoding="utf-8")
+
+
+class TestDetailModalBlocks:
+    """详情渲染必须含工具/航材/参考手册三块展示位，并读取对应数据字段。
+
+    只验证「有位置且读对了字段」，不验证取值——取值由契约测试覆盖。
+    渲染统一在 static/js/detail.js，故检查该模块而非各页模板。
     """
 
-    @pytest.mark.parametrize("page", ["cards/list.html", "cards/cancelled.html"])
-    def test_card_detail_has_all_blocks(self, page):
-        source = _read(page)
-        for block in ("工具清单", "航材清单", "参考手册"):
-            assert block in source, f"{page} 详情弹窗缺少「{block}」区块"
-        for field in ("d.tools", "d.materials", "d.manuals"):
-            assert field in source, f"{page} 详情弹窗未读取 {field}"
+    @pytest.mark.parametrize("field", ["d.tools", "d.materials", "d.manuals"])
+    def test_card_detail_reads_fields(self, field):
+        assert field in _detail_js(), f"工卡详情未读取 {field}"
 
-    def test_set_detail_has_all_blocks(self):
-        source = _read("cards/sets.html")
+    @pytest.mark.parametrize("block", ["工具清单", "航材清单", "参考手册"])
+    def test_card_detail_has_blocks(self, block):
+        assert block in _detail_js(), f"工卡详情缺少「{block}」区块"
+
+    def test_set_detail_has_blocks(self):
+        source = _detail_js()
         for block in ("共用工具清单", "共用航材清单", "共用参考手册"):
-            assert block in source, f"sets.html 详情弹窗缺少「{block}」区块"
-        for field in ("d.tools", "d.materials", "d.manuals"):
-            assert field in source, f"sets.html 详情弹窗未读取 {field}"
+            assert block in source, f"工卡组详情缺少「{block}」区块"
+
+    def test_aircraft_detail_has_fields(self):
+        source = _detail_js()
+        for label in ("飞机号", "机型", "发动机", "FSN", "MSN", "APU"):
+            assert label in source, f"飞机详情缺少「{label}」"
+
+    def test_cancelled_info_block(self):
+        """作废卡详情必须显示作废信息，否则与正常卡无法区分。"""
+        source = _detail_js()
+        assert "作废信息" in source
+        assert "cancelled_at" in source

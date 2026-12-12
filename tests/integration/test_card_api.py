@@ -500,8 +500,6 @@ class TestWriteDateApi:
         assert FIELD_LABELS["write_date"] == "编写日期"
 
 
-import json as jsonlib
-import re
 
 import reqman.services.amro_sync as amro_sync_mod
 
@@ -776,19 +774,28 @@ class TestManualsFormRoundtrip:
         assert self.URL_A in html
 
 
-class TestSetListEmbeddedData:
-    """工卡组列表页内嵌数据完整性（详情弹窗数据源）。"""
+class TestSetDetailData:
+    """工卡组详情数据完整性。
 
-    def test_set_list_page_embeds_manuals(self, client, svc):
-        """端到端：工卡组列表页内嵌 JSON 必须含 manuals，否则详情弹窗显示「无」。"""
+    历史：详情靠列表页内嵌整表 JSON（var sets = [...]），数据大且容易与接口漂移。
+    现改为按 ID 请求 /card/sets/<id>，故此处校验接口返回。
+    """
+
+    def test_set_detail_api_returns_manuals(self, client, svc):
+        """端到端：详情接口必须含 manuals，否则详情弹窗显示「无」。"""
         for code in ("CP-1", "CP-2"):
             svc.add_card(code, "卡", "发动机")
-        svc.add_card_set("完整性组", "d", "发动机", card_codes=["CP-1", "CP-2"],
-                         manuals=[{"chapter": "://tp3.sichuanair.com:8000/airnavx/x",
-                                   "label": "组手册"}])
+        created = svc.add_card_set(
+            "完整性组", "d", "发动机", card_codes=["CP-1", "CP-2"],
+            manuals=[{"chapter": "71-13-00-410-010-A", "type": "AMM", "label": "组手册"}])
+        data = client.get(f"/card/sets/{created['id']}",
+                          headers={"X-Requested-With": "XMLHttpRequest"}).get_json()["data"]
+        assert data.get("manuals"), f"详情接口 manuals 为空：{list(data.keys())}"
+        assert data["manuals"][0]["label"] == "组手册"
+
+    def test_set_list_page_delegates_to_shared_detail(self, client, svc):
+        """列表页不再自带详情渲染，统一走 ReqManDetail。"""
+        svc.add_card_set("委派组", "d", "发动机")
         html = client.get("/card/sets").get_data(as_text=True)
-        match = re.search(r"var sets = (\[.*?\]);\n", html, re.DOTALL)
-        assert match, "列表页未内嵌 sets 数据"
-        embedded = jsonlib.loads(match.group(1))
-        target = next(s for s in embedded if s["name"] == "完整性组")
-        assert target.get("manuals"), f"内嵌 manuals 为空：{target.keys()}"
+        assert "ReqManDetail.open" in html
+        assert "var sets = [{" not in html, "列表页仍在内存中内嵌整表数据"

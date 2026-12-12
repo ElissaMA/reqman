@@ -231,27 +231,30 @@ class TestDetailDataContract:
             assert data.get(key) == set_data.get(key), f"工卡组详情接口 {key} 与库不一致"
         assert data.get("manuals"), "工卡组详情接口缺 manuals"
 
-    def test_set_list_embedded_data_matches_model(self, client, svc):
-        """列表页内嵌 JSON 是详情弹窗的真实数据源，必须含三块动态数据。"""
-        import json as jsonlib
-
+    def test_set_detail_api_carries_dynamic_blocks(self, client, svc):
+        """详情改由接口取数后，三块动态数据必须由接口完整返回。"""
         set_data = _seed_full_set(svc)
-        html = client.get("/card/sets").get_data(as_text=True)
-        match = re.search(r"var sets = (\[.*?\]);\n", html, re.DOTALL)
-        assert match, "列表页未内嵌 sets 数据"
-        embedded = next(s for s in jsonlib.loads(match.group(1))
-                        if s["id"] == set_data["id"])
-        assert embedded["tools"] and embedded["tools"][0]["device_name"] == "组工具"
-        assert embedded["materials"] and embedded["materials"][0]["material_name"] == "组航材"
-        assert embedded["manuals"] and embedded["manuals"][0]["chapter"].startswith("71-13-00-410")
+        data = client.get(f"/card/sets/{set_data['id']}", headers=AJAX).get_json()["data"]
+        assert data["tools"][0]["device_name"] == "组工具"
+        assert data["materials"][0]["material_name"] == "组航材"
+        assert data["manuals"][0]["chapter"].startswith("71-13-00-410")
 
-    def test_cancelled_list_embeds_manuals(self, client, svc):
-        """作废卡列表同样直接传模型对象，字段不能丢。"""
+    def test_list_pages_do_not_embed_full_data(self, client, svc):
+        """列表页不再内嵌整表 JSON（详情按 ID 取），避免重复数据与内存膨胀。"""
+        _seed_full_set(svc)
+        for url, var in (("/card/sets", "sets"), ("/card/list", "cards"),
+                         ("/card/cancelled", "cards"), ("/card/aircraft", "ac_list")):
+            html = client.get(url).get_data(as_text=True)
+            assert f"var {var} = [{{" not in html, f"{url} 仍在页面内嵌整表数据"
+
+    def test_cancelled_card_detail_api_has_manuals(self, client, svc):
+        """作废卡详情走同一接口，必须带回参考手册与作废标记。"""
         card = _seed_full_card(svc)
         svc.store.mark_cancelled(card["id"], source="test", set_name="")
-        html = client.get("/card/cancelled").get_data(as_text=True)
-        assert card["task_code"] in html
-        assert "manuals" in html or "参考手册" in html, "作废页未提供参考手册展示位"
+        data = client.get(f"/card/{card['id']}", headers=AJAX).get_json()["data"]
+        assert data.get("cancelled") is True, "详情接口未返回作废标记"
+        assert data.get("manuals"), "作废卡详情缺参考手册"
+        assert data.get("cancelled_at"), "作废卡详情缺作废日期"
 
 
 # ============ 列表页：必须渲染出库里刚建的那一行 ============
@@ -278,16 +281,12 @@ class TestListPageShowsSeededRow:
         codes = [f"LSET-{suffix}A", f"LSET-{suffix}B"]
         for c in codes:
             svc.add_card(c, "组内卡", "机体")
-        svc.add_card_set(f"列表组{suffix}", "组描述", "机体", card_codes=codes)
+        created = svc.add_card_set(f"列表组{suffix}", "组描述", "机体", card_codes=codes)
         html = client.get("/card/sets").get_data(as_text=True)
         assert f"列表组{suffix}" in html, "工卡组列表页未渲染新建组名"
-        # description 只在详情弹窗展示，列表页以内嵌 JSON 承载
-        import json as jsonlib
-        match = re.search(r"var sets = (\[.*?\]);\n", html, re.DOTALL)
-        assert match, "列表页未内嵌 sets 数据"
-        embedded = next(x for x in jsonlib.loads(match.group(1))
-                        if x["name"] == f"列表组{suffix}")
-        assert embedded["description"] == "组描述", "内嵌数据缺组描述"
+        # description 只在详情展示；详情已改走接口，故校验接口返回值
+        data = client.get(f"/card/sets/{created['id']}", headers=AJAX).get_json()["data"]
+        assert data.get("description") == "组描述", "工卡组详情接口缺组描述"
 
     def test_aircraft_list_shows_new_aircraft(self, client, svc):
         ac = _seed_full_aircraft(svc)

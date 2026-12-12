@@ -327,6 +327,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .set-jump-arrow { font-size: 11px; line-height: 1; opacity: .7; }
 .set-jump-btn:hover .set-jump-arrow { opacity: 1; }
 
+/* 统一详情弹窗底部：删除按钮独占左侧，与右侧常用的编辑/关闭拉开距离。
+   危险操作远离高频操作，是防误点的最直接手段。 */
+.detail-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.detail-footer-gap {
+    flex: 1 1 auto;
+}
+
+.detail-footer #detailDeleteBtn {
+    margin-right: 6px;
+}
+
 /* 预览页工卡表：新工卡区与撤销区共用固定列宽，前三列像素级对齐。
    width:auto + table-layout:fixed → 各列严格按指定像素，不因列数不同被拉伸；
    撤销区少两列，故整表更窄，但工卡号/工卡名称/专业宽度与新工卡区完全一致。 */

@@ -17,34 +17,42 @@ def _tpl(name: str) -> str:
     return (TEMPLATES / name).read_text(encoding="utf-8")
 
 
+def _detail_js() -> str:
+    """详情渲染统一在 static/js/detail.js（各清单页与日志页共用）。"""
+    js_dir = TEMPLATES.parents[1] / "static" / "js"
+    return (js_dir / "detail.js").read_text(encoding="utf-8")
+
+
 class TestLogsDetailParity:
-    """日志详情不得比清单详情少字段。"""
+    """日志页不重复实现详情渲染：统一委托 ReqManDetail，字段自然不会少。
 
-    def test_card_preview_has_manuals(self):
-        body = _tpl("logs.html")
-        fn = re.search(r"function renderCardPreview\([\s\S]*?\n\}", body)
-        assert fn, "renderCardPreview 未找到"
-        assert "d.manuals" in fn.group(0), "日志工卡详情缺少参考手册"
+    历史缺陷：日志页曾复制三份渲染函数（工卡/工卡组/飞机），清单页改字段时
+    日志页不同步，导致点开日志看不到参考手册等信息。
+    """
 
-    def test_card_preview_has_write_date(self):
-        body = _tpl("logs.html")
-        fn = re.search(r"function renderCardPreview\([\s\S]*?\n\}", body)
-        assert "write_date" in fn.group(0), "日志工卡详情缺少编写日期"
+    def test_logs_page_has_no_renderers(self):
+        src = _tpl("logs.html")
+        for fn in ("renderCardPreview", "renderSetPreview", "renderAircraftPreview"):
+            assert fn not in src, f"日志页仍自带 {fn}，会与清单页漂移"
 
-    def test_set_preview_has_manuals(self):
-        body = _tpl("logs.html")
-        fn = re.search(r"function renderSetPreview\([\s\S]*?\n\}", body)
-        assert fn, "renderSetPreview 未找到"
-        assert "d.manuals" in fn.group(0), "日志工卡组详情缺少参考手册"
+    def test_logs_page_delegates(self):
+        src = _tpl("logs.html")
+        assert "ReqManDetail.open" in src, "日志页未委托共享详情"
+        assert 'id="previewModal"' not in src, "日志页仍自带弹窗"
 
-    def test_manual_table_shape_matches_list_page(self):
-        """日志页手册表头应与清单页同构，避免两处字段漂移。"""
-        list_src = _tpl("list.html")
-        logs_src = _tpl("logs.html")
-        for src in (list_src, logs_src):
-            assert '<th style="width:14%">类型</th>' in src
-            assert '<th style="width:44%">章节号</th>' in src
-            assert '<th style="width:42%">标题</th>' in src
+    def test_shared_renderer_has_card_fields(self):
+        js = _detail_js()
+        for field in ("d.manuals", "write_date", "d.tools", "d.materials", "d.remark"):
+            assert field in js, f"共享渲染缺少 {field}"
+
+    def test_manual_table_shape(self):
+        """参考手册表头只在一处定义，杜绝两页结构不一致。"""
+        js = _detail_js()
+        assert '<th style="width:14%">类型</th>' in js
+        assert '<th style="width:44%">章节号</th>' in js
+        assert '<th style="width:42%">标题</th>' in js
+        for name in ("list.html", "logs.html"):
+            assert "章节号</th>" not in _tpl(name), f"{name} 仍自建手册表"
 
 
 class TestNoRowLevelActions:
@@ -60,28 +68,33 @@ class TestNoRowLevelActions:
         assert "data-edit-url" not in src, f"{name} 行内仍有编辑入口"
         assert "data-row-action" not in src, f"{name} 行内仍有删除入口"
 
-    @pytest.mark.parametrize(
-        "name,buttons",
-        [
-            ("list.html", ["detailEditBtn", "detailDeleteBtn"]),
-            ("sets.html", ["setDetailEditBtn", "setDetailDeleteBtn"]),
-            ("cancelled.html", ["cancelledEditBtn", "cancelledRestoreBtn", "cancelledDeleteBtn"]),
-            ("aircraft.html", ["acDetailEditBtn", "acDetailDeleteBtn"]),
-        ],
-    )
-    def test_modal_footer_has_actions(self, name, buttons):
-        src = _tpl(name)
-        footer = re.search(r'<div class="modal-footer">[\s\S]*?</div>', src)
-        assert footer, f"{name} 未找到弹窗 footer"
-        for btn_id in buttons:
-            assert btn_id in src, f"{name} 缺少按钮 {btn_id}"
+    def test_shared_footer_has_actions(self):
+        """四个按钮只在 base.html 的共享弹窗里定义一次。"""
+        base = (TEMPLATES.parent / "base.html").read_text(encoding="utf-8")
+        for btn_id in ("detailDeleteBtn", "detailRestoreBtn",
+                       "detailEditBtn", "detailModal"):
+            assert btn_id in base, f"共享弹窗缺少 {btn_id}"
+        # 各页不再自带详情弹窗，避免重复 ID
+        for name in ("list.html", "sets.html", "cancelled.html", "aircraft.html", "logs.html"):
+            assert 'id="detailModal"' not in _tpl(name), f"{name} 仍自带详情弹窗"
+
+    def test_delete_button_is_leftmost(self):
+        """删除按钮独占左侧，与编辑/关闭之间用弹性间隔撑开（防误点）。"""
+        base = (TEMPLATES.parent / "base.html").read_text(encoding="utf-8")
+        footer = re.search(r'<div class="modal-footer detail-footer">[\s\S]*?</div>', base)
+        assert footer, "未找到 detail-footer"
+        block = footer.group(0)
+        del_at = block.index("detailDeleteBtn")
+        gap_at = block.index("detail-footer-gap")
+        edit_at = block.index("detailEditBtn")
+        assert del_at < gap_at < edit_at, "顺序应为 删除 → 间隔 → 编辑"
 
     def test_delete_closes_modal_first(self):
         """弹窗内删除必须先关弹窗，否则删除后仍显示已删记录。"""
-        for name in ("list.html", "sets.html", "cancelled.html", "aircraft.html"):
-            src = _tpl(name)
-            # 删除按钮的 onclick 里应出现 hide()（或经 closeDetail 包装）
-            assert ".hide();" in src, f"{name} 删除前未关闭弹窗"
+        js = _detail_js()
+        idx_hide = js.index("hideModal();")
+        idx_del = js.index("ListUI.delFrom(this)")
+        assert idx_hide < idx_del, "删除前未先关闭弹窗"
 
 
 class TestSetJumpButton:
@@ -110,7 +123,7 @@ class TestSetJumpButton:
         src = _tpl("sets.html")
         assert "URLSearchParams" in src
         assert "get('open')" in src
-        assert "showSetDetail" in src
+        assert "ReqManDetail.open('set'" in src, "?open= 应委托共享详情"
 
     def test_jump_button_has_tooltip(self):
         """title 说明「不会打开本工卡」，降低误点。"""
@@ -236,11 +249,13 @@ class TestManualTypeLabelParity:
         block = tpl[start:start + 800]
         assert "label:" in block, "前端元数据缺少 label"
 
-    def test_detail_renderers_use_label_helper(self):
+    def test_detail_renderer_uses_label_helper(self):
+        """详情渲染只在一处，显示名同样只有一处引用。"""
+        js = _detail_js()
+        assert "reqmanManualLabel(m.type)" in js, "共享渲染未使用统一显示名"
+        assert "(escapeHtml(m.type) ||" not in js, "仍直接输出 raw 类型值"
         for name in ("list.html", "sets.html", "cancelled.html", "logs.html"):
-            src = _tpl(name)
-            assert "reqmanManualLabel(m.type)" in src, f"{name} 详情未使用统一显示名"
-            assert "(escapeHtml(m.type) ||" not in src, f"{name} 仍直接输出 raw 类型值"
+            assert "reqmanManualLabel" not in _tpl(name), f"{name} 仍在本地渲染类型名"
 
     def test_js_helper_exists(self):
         js = (TEMPLATES.parents[1] / "static" / "js" / "reqman.js").read_text(encoding="utf-8")

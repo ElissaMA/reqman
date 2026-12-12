@@ -61,7 +61,7 @@
                 <tbody>
                 {% if ac_list %}
                 {% for ac in ac_list %}
-                    <tr onclick="showAcDetail({{ ac.id }})" style="cursor:pointer" tabindex="0" role="button" data-id="{{ ac.id }}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showAcDetail({{ ac.id }})}">
+                    <tr onclick="ReqManDetail.open('aircraft', {{ ac.id }})" style="cursor:pointer" tabindex="0" role="button" data-id="{{ ac.id }}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ReqManDetail.open('aircraft', {{ ac.id }})}">
                         <td><strong>{{ ac.reg }}</strong></td>
                         <td>{{ ac.model or '-' }}</td>
                         <td>{{ ac.engine or '-' }}</td>
@@ -80,27 +80,11 @@
     </div>
 </div>
 
-<div class="modal fade" id="acDetailModal" tabindex="-1" aria-labelledby="acDetailModalTitle" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
-        <div class="modal-header">
-            <h2 class="modal-title" id="acDetailModalTitle">飞机信息详情</h2>
-            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-        </div>
-        <div class="modal-body" id="acDetailContent"><p class="text-muted">点击行加载...</p></div>
-        <div class="modal-footer">
-            <button type="button" class="btn btn-outline-primary btn-sm" id="acDetailEditBtn">编辑</button>
-            <button type="button" class="btn btn-outline-danger btn-sm" id="acDetailDeleteBtn">删除</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
-        </div>
-    </div></div>
-</div>
 
 {% endblock %}
 
 {% block scripts %}
 <script>
-var ac_list = [{% for ac in ac_list %}{{ ac|tojson }}{% if not loop.last %},{% endif %}{% endfor %}];
-
 function amroSyncAircraft() {
     if (!window.amroRequireLogin()) return;
     window.confirmModal({ title: '查询飞机数据', body: '将以 AMRO 在册机队覆盖更新飞机信息，不在册的飞机将被删除。确认查询飞机数据？', okText: '查询' }).then(function(ok) {
@@ -150,39 +134,6 @@ document.addEventListener('DOMContentLoaded', function() {
     pollAircraftSync(window.QueryCard.run('qCardAircraft', '查询飞机数据'));   // 页面加载时查询已在跑 → 恢复进度卡
     {% endif %}
 });
-
-function showAcDetail(id) {
-    var d = ac_list.find(function(ac) { return ac.id === id; });
-    if (!d) return;
-    var rows = [
-        ['飞机号', escapeHtml(d.reg) || '—'],
-        ['机型', escapeHtml(d.model) || '—'],
-        ['发动机', escapeHtml(d.engine) || '—'],
-        ['FSN', escapeHtml(d.fsn) || '—'],
-        ['MSN', escapeHtml(d.msn) || '—'],
-        ['APU', escapeHtml(d.apu) || '—']
-    ];
-    var h = '<table class="table table-bordered table-sm mb-0"><tbody>';
-    rows.forEach(function(r) {
-        h += '<tr><th style="width:120px">' + r[0] + '</th><td>' + r[1] + '</td></tr>';
-    });
-    h += '</tbody></table>';
-    document.getElementById('acDetailContent').innerHTML = h;
-    // 编辑/删除只在查看弹窗底部提供（编辑是进入编辑页的唯一入口）
-    var editBtn = document.getElementById('acDetailEditBtn');
-    editBtn.onclick = function () { ListUI.openEditor('/card/aircraft/' + d.id + '/edit'); };
-    var delBtn = document.getElementById('acDetailDeleteBtn');
-    delBtn.setAttribute('data-url', '/card/aircraft/' + d.id + '/delete');
-    delBtn.setAttribute('data-id', d.id);
-    delBtn.setAttribute('data-confirm', '确认删除飞机 ' + (d.reg || '') + '？');
-    delBtn.onclick = function () {
-        var el = document.getElementById('acDetailModal');
-        var inst = bootstrap.Modal.getInstance(el);
-        if (inst) inst.hide();
-        ListUI.delFrom(this);
-    };
-    new bootstrap.Modal(document.getElementById('acDetailModal')).show();
-}
 
 ['fReg:0','fModel:1','fEngine:2','fFSN:3','fMSN:4','fAPU:5'].forEach(function(p) {
     var id = p.split(':')[0], col = p.split(':')[1];

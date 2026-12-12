@@ -60,7 +60,7 @@
                 {% if sets %}
                 {% for set in sets %}
 {% set blink = not set.card_ok or not (set.tools_confirmed and set.materials_confirmed and set.reminder_confirmed) %}
-                    <tr onclick="showSetDetail({{ set.id }})" style="cursor:pointer" class="{{ 'blink-warn' if blink }}" tabindex="0" role="button" data-id="{{ set.id }}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showSetDetail({{ set.id }})}">
+                    <tr onclick="ReqManDetail.open('set', {{ set.id }})" style="cursor:pointer" class="{{ 'blink-warn' if blink }}" tabindex="0" role="button" data-id="{{ set.id }}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ReqManDetail.open('set', {{ set.id }})}">
                         <td><strong>{{ set.name }}</strong></td>
                         <td>{{ set.category or '-' }}</td>
                         <td>{{ set.reminder_type or '-' }}</td>
@@ -80,27 +80,10 @@
     </div>
 </div>
 
-<div class="modal fade" id="setDetailModal" tabindex="-1" aria-labelledby="setDetailModalTitle" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
-        <div class="modal-header">
-            <h2 class="modal-title" id="setDetailModalTitle">工卡组详情</h2>
-            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-        </div>
-        <div class="modal-body" id="setDetailContent"><p class="text-muted">点击行加载...</p></div>
-        <div class="modal-footer">
-            <button type="button" class="btn btn-outline-primary btn-sm" id="setDetailEditBtn">编辑</button>
-            <button type="button" class="btn btn-outline-danger btn-sm" id="setDetailDeleteBtn">删除</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
-        </div>
-    </div></div>
-</div>
-
 {% endblock %}
 
 {% block scripts %}
 <script>
-var sets = [{% for set in sets %}{{ set|tojson }}{% if not loop.last %},{% endif %}{% endfor %}];
-
 // 筛选框 → 列映射（0=名称 1=专业 2=提醒类型 4=工具 5=航材 6=手册）
 ['fName:0', 'fCat:1', 'fReminder:2', 'fTool:4', 'fMat:5', 'fMan:6'].forEach(function (p) {
     var id = p.split(':')[0], col = p.split(':')[1];
@@ -116,107 +99,9 @@ document.addEventListener('DOMContentLoaded', function () {
     var openId = new URLSearchParams(window.location.search).get('open');
     if (openId) {
         var targetId = parseInt(openId, 10);
-        if (!isNaN(targetId)) showSetDetail(targetId);
+        if (!isNaN(targetId)) ReqManDetail.open('set', targetId);
     }
 });
-
-
-function showSetDetail(id) {
-    var d = sets.find(function(set) { return set.id === id; });
-    if (!d) return;
-    // 顶部总确认横幅
-    var h = '<div class="d-flex justify-content-between align-items-center p-2 rounded mb-3 '
-        + (d.card_ok ? 'bg-success-subtle' : 'bg-danger-subtle') + '">'
-        + '<span class="small"><strong>工卡组数据已确认</strong> '
-        + (d.card_ok ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-danger">未确认</span>')
-        + '</span></div>';
-    // 基本信息
-    h += '<div class="row g-3 mb-3">'
-        + '<div class="col-md-6"><label class="form-label small">名称</label><div><strong>' + (escapeHtml(d.name) || '') + '</strong></div></div>'
-        + '<div class="col-md-6"><label class="form-label small">专业</label><div>' + (escapeHtml(d.category) || '—') + '</div></div>'
-        + '</div>';
-    // 提醒区块（类型 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F514; 提醒类型</label><div>'
-        + (escapeHtml(d.reminder_type) || '无') + '</div></div>';
-    h += '<span class="small text-muted">提醒确认状态：'
-        + (d.reminder_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span>';
-
-    // 组内工卡
-    if (d.cards && d.cards.length) {
-        h += '<label class="form-label small fw-bold">组内工卡</label>'
-           + '<table class="table table-bordered table-sm mb-3"><thead><tr><th>工卡号</th><th>工卡名称</th></tr></thead><tbody>';
-        d.cards.forEach(function(c) {
-            h += '<tr><td><code>' + (escapeHtml(c.task_code) || '') + '</code></td><td>' + (escapeHtml(c.task_name) || '') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    }
-
-    // 工具区块（清单 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F527; 共用工具清单</label>';
-    if (d.tools && d.tools.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th>设备名称</th><th>件号</th><th>数量</th><th>备注</th><th>使用类型</th></tr></thead><tbody>';
-        d.tools.forEach(function(t) {
-            h += '<tr><td>' + (escapeHtml(t.device_name) || '') + '</td><td>' + (escapeHtml(t.part_number) || '') + '</td><td>' + (escapeHtml(t.quantity) || '') + '</td><td>' + (escapeHtml(t.remark) || '') + '</td><td>' + (escapeHtml(t.usage_type) || '') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">共用工具清单：无</p>';
-    }
-    h += '<span class="small text-muted">工具确认状态：'
-        + (d.tools_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span></div>';
-
-    // 航材区块（清单 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4E6; 共用航材清单</label>';
-    if (d.materials && d.materials.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th>航材名称</th><th>件号</th><th>数量</th><th>备注</th><th>使用类型</th></tr></thead><tbody>';
-        d.materials.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(m.material_name) || '') + '</td><td>' + (escapeHtml(m.part_number) || '') + '</td><td>' + (escapeHtml(m.quantity) || '') + '</td><td>' + (escapeHtml(m.remark) || '') + '</td><td>' + (escapeHtml(m.usage_type) || '') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">共用航材清单：无</p>';
-    }
-    h += '<span class="small text-muted">航材确认状态：'
-        + (d.materials_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span></div>';
-
-    // 参考手册区块（只读展示 类型/章节号/标题）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4D6; 共用参考手册</label>';
-    if (d.manuals && d.manuals.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:14%">类型</th><th style="width:44%">章节号</th><th style="width:42%">标题</th></tr></thead><tbody>';
-        d.manuals.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(reqmanManualLabel(m.type)) || '—') + '</td>'
-               + '<td class="text-break small font-monospace">' + (escapeHtml(m.chapter) || '—') + '</td>'
-               + '<td class="text-break small">' + (escapeHtml(m.label) || '—') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">共用参考手册：无</p>';
-    }
-    h += '</div>';
-
-    // 底部备注（说明）
-    h += '<div class="mb-0"><label class="form-label small fw-bold">说明</label><div class="text-muted">'
-        + (escapeHtml(d.description) || '—') + '</div></div>';
-
-    document.getElementById('setDetailContent').innerHTML = h;
-    // 编辑/删除只在查看弹窗底部提供：编辑是进入编辑页的唯一入口
-    var editBtn = document.getElementById('setDetailEditBtn');
-    editBtn.onclick = function () { ListUI.openEditor('/card/sets/' + d.id + '/edit'); };
-    var delBtn = document.getElementById('setDetailDeleteBtn');
-    delBtn.setAttribute('data-url', '/card/sets/' + d.id + '/delete');
-    delBtn.setAttribute('data-id', d.id);
-    delBtn.setAttribute('data-confirm', '确认删除工卡组 ' + (d.name || '') + '？关联工卡将解除绑定。');
-    delBtn.onclick = function () {
-        var el = document.getElementById('setDetailModal');
-        var inst = bootstrap.Modal.getInstance(el);
-        if (inst) inst.hide();
-        ListUI.delFrom(this);
-    };
-    new bootstrap.Modal(document.getElementById('setDetailModal')).show();
-}
 
 </script>
 {% endblock %}

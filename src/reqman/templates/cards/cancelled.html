@@ -59,7 +59,7 @@
                 <tbody>
                 {% if cards %}
                 {% for card in cards %}
-                    <tr onclick="showDetail({{ card.id }})" style="cursor:pointer" tabindex="0" role="button" data-id="{{ card.id }}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showDetail({{ card.id }})}">
+                    <tr onclick="ReqManDetail.open('card', {{ card.id }})" style="cursor:pointer" tabindex="0" role="button" data-id="{{ card.id }}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ReqManDetail.open('card', {{ card.id }})}">
                         <td style="font-weight:700;font-family:Consolas,monospace">{{ card.task_code }}</td>
                         <td>{{ card.task_name[:60] }}{% if card.task_name|length > 60 %}...{% endif %}</td>
                         <td>{{ card.category }}</td>
@@ -77,22 +77,6 @@
             </table>
         </div>
     </div>
-</div>
-
-<div class="modal fade" id="detailModal" tabindex="-1" aria-labelledby="cancelledDetailModalTitle" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
-        <div class="modal-header">
-            <h2 class="modal-title" id="cancelledDetailModalTitle">作废工卡详情</h2>
-            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-        </div>
-        <div class="modal-body" id="detailContent"><p class="text-muted">点击行加载...</p></div>
-        <div class="modal-footer">
-            <button type="button" class="btn btn-outline-secondary btn-sm" id="cancelledEditBtn">编辑</button>
-            <button type="button" class="btn btn-outline-success btn-sm" id="cancelledRestoreBtn">恢复</button>
-            <button type="button" class="btn btn-outline-danger btn-sm" id="cancelledDeleteBtn">彻底删除</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
-        </div>
-    </div></div>
 </div>
 
 <div class="modal fade" id="editModal" tabindex="-1" aria-labelledby="cancelledEditModalTitle" aria-hidden="true">
@@ -186,101 +170,6 @@
 
 {% block scripts %}
 <script>
-var cards = [{% for card in cards %}{{ card|tojson }}{% if not loop.last %},{% endif %}{% endfor %}];
-
-function showDetail(id) {
-    var d = cards.find(function(card) { return card.id === id; });
-    if (!d) return;
-    // 基本信息
-    var h = '<div class="row g-3 mb-3">'
-        + '<div class="col-md-3"><label class="form-label small">工卡号</label><div><strong>' + escapeHtml(d.task_code) + '</strong></div></div>'
-        + '<div class="col-md-5"><label class="form-label small">工卡描述</label><div>' + (escapeHtml(d.task_name) || '—') + '</div></div>'
-        + '<div class="col-md-2"><label class="form-label small">专业</label><div>' + (escapeHtml(d.category) || '—') + '</div></div>'
-        + '<div class="col-md-2"><label class="form-label small">类型</label><div>' + (escapeHtml(d.task_type) || '—') + '</div></div>'
-        + '</div>';
-    h += '<div class="mb-3"><label class="form-label small">所属工卡组</label><div>' + (escapeHtml(d.set_name) || '—') + '</div></div>';
-    h += '<div class="mb-3"><label class="form-label small">编写日期</label><div>' + ((escapeHtml(d.write_date) || '').slice(0, 10) || '—') + '</div></div>';
-    // 作废信息
-    h += '<div class="mb-3 p-2 rounded bg-danger-subtle">'
-        + '<label class="form-label small fw-bold mb-1">作废信息</label>'
-        + '<div class="small">作废日期：' + (escapeHtml(d.cancelled_at) || '—') + '</div>'
-        + '</div>';
-    // 提醒区块（类型 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F514; 提醒类型</label><div>'
-        + (escapeHtml(d.reminder_type) || '无') + '</div></div>';
-    h += '<span class="small text-muted">提醒确认状态：'
-        + (d.reminder_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span>';
-    // 工具区块（清单 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F527; 工具清单</label>';
-    if (d.tools && d.tools.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th>设备名称</th><th>件号</th><th>数量</th><th>备注</th><th>使用类型</th></tr></thead><tbody>';
-        d.tools.forEach(function(t) {
-            h += '<tr><td>' + (escapeHtml(t.device_name)||'') + '</td><td>' + (escapeHtml(t.part_number)||'') + '</td><td>' + (escapeHtml(t.quantity)||'') + '</td><td>' + (escapeHtml(t.remark)||'') + '</td><td>' + (escapeHtml(t.usage_type)||'') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">工具清单：无</p>';
-    }
-    h += '<span class="small text-muted">工具确认状态：'
-        + (d.tools_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span></div>';
-    // 航材区块（清单 + 确认状态）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4E6; 航材清单</label>';
-    if (d.materials && d.materials.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th>航材名称</th><th>件号</th><th>数量</th><th>备注</th><th>使用类型</th></tr></thead><tbody>';
-        d.materials.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(m.material_name)||'') + '</td><td>' + (escapeHtml(m.part_number)||'') + '</td><td>' + (escapeHtml(m.quantity)||'') + '</td><td>' + (escapeHtml(m.remark)||'') + '</td><td>' + (escapeHtml(m.usage_type)||'') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">航材清单：无</p>';
-    }
-    h += '<span class="small text-muted">航材确认状态：'
-        + (d.materials_confirmed ? '<span class="badge bg-success">已确认</span>' : '<span class="badge bg-warning">未确认</span>')
-        + '</span></div>';
-    // 参考手册区块（只读展示 类型/章节号/标题）
-    h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F4D6; 参考手册</label>';
-    if (d.manuals && d.manuals.length) {
-        h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:14%">类型</th><th style="width:44%">章节号</th><th style="width:42%">标题</th></tr></thead><tbody>';
-        d.manuals.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(reqmanManualLabel(m.type)) || '—') + '</td>'
-               + '<td class="text-break small font-monospace">' + (escapeHtml(m.chapter) || '—') + '</td>'
-               + '<td class="text-break small">' + (escapeHtml(m.label) || '—') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    } else {
-        h += '<p class="text-muted small mb-2">参考手册：无</p>';
-    }
-    h += '</div>';
-    // 底部备注
-    h += '<div class="mb-0"><label class="form-label small fw-bold">备注</label><div class="text-muted">'
-        + (escapeHtml(d.remark) || '—') + '</div></div>';
-    document.getElementById('detailContent').innerHTML = h;
-    // 编辑/恢复/彻底删除只在查看弹窗底部提供（编辑是进入编辑页的唯一入口）
-    function closeDetail() {
-        var inst = bootstrap.Modal.getInstance(document.getElementById('detailModal'));
-        if (inst) inst.hide();
-    }
-    document.getElementById('cancelledEditBtn').onclick = function () {
-        closeDetail();
-        openEdit(d.id);
-    };
-    document.getElementById('cancelledRestoreBtn').onclick = function () {
-        closeDetail();
-        restoreCard(d.id);
-    };
-    var delBtn = document.getElementById('cancelledDeleteBtn');
-    delBtn.setAttribute('data-url', '/card/cancelled/' + d.id + '/delete');
-    delBtn.setAttribute('data-id', d.id);
-    delBtn.setAttribute('data-confirm', '确认彻底删除作废工卡 ' + (d.task_code || '') + '？删除后不可恢复。');
-    delBtn.onclick = function () {
-        closeDetail();
-        ListUI.delFrom(this);
-    };
-    new bootstrap.Modal(document.getElementById('detailModal')).show();
-}
-
 ['fCode:0','fDesc:1','fCat:2','fReminder:3','fType:4','fSet:5'].forEach(function(p) {
     var id = p.split(':')[0], col = p.split(':')[1];
     var el = document.getElementById(id);
@@ -289,10 +178,6 @@ function showDetail(id) {
 
 // ===== 编辑作废工卡 =====
 var usageTypes = {{ usage_types|tojson }};
-
-function findCard(id) {
-    return cards.find(function(card) { return card.id === id; });
-}
 
 function addEditRow(type, v) {
     v = v || {};
@@ -316,10 +201,9 @@ function addEditRow(type, v) {
     tbody.appendChild(tr);
 }
 
-function openEdit(id) {
-    var d = findCard(id);
+function openEdit(d) {
     if (!d) return;
-    window._editingCancelledId = id;
+    window._editingCancelledId = d.id;
     document.getElementById('editTaskCode').value = d.task_code || '';
     document.getElementById('editTaskName').value = d.task_name || '';
     document.getElementById('editCategory').value = d.category || '';
@@ -359,8 +243,7 @@ function saveEdit() {
     }).catch(function() { window.safeToast('保存失败', 'error'); });
 }
 
-function restoreCard(id) {
-    var d = findCard(id);
+function restoreCard(d) {
     var label = d ? d.task_code : '';
     window.confirmModal({
         title: '恢复作废工卡',
@@ -368,7 +251,7 @@ function restoreCard(id) {
         okText: '恢复'
     }).then(function(ok) {
         if (!ok) return;
-        fetch('/card/cancelled/' + id + '/restore', {
+        fetch('/card/cancelled/' + d.id + '/restore', {
             method: 'POST',
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(function(r) { return r.json(); }).then(function(d) {
@@ -381,5 +264,15 @@ function restoreCard(id) {
         }).catch(function() { window.safeToast('恢复失败', 'error'); });
     });
 }
+
+// 作废工卡沿用本页的内联编辑/恢复，并指向「彻底删除」接口
+ReqManDetail.register('card', {
+    edit: function (d) { openEdit(d); },
+    restore: function (d) { restoreCard(d); },
+    deleteUrl: function (d) { return '/card/cancelled/' + d.id + '/delete'; },
+    deleteConfirm: function (d) {
+        return '确认彻底删除作废工卡 ' + (d.task_code || '') + '？删除后不可恢复。';
+    }
+});
 </script>
 {% endblock %}
