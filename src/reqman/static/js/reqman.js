@@ -684,11 +684,13 @@ window.reqmanManualLabel = function (type) {
     return meta.label || type || '';
 };
 
-// 动态加行用的类型选项：由元数据生成，新增类型时无需改模板
+// 动态加行用的类型选项：由元数据生成，新增类型时无需改模板。
+// 与其它动态拼接处一致做转义，避免将来自定义类型名含 HTML 时注入。
 window.reqmanManualOptions = function () {
     var all = reqmanManualMeta();
     return Object.keys(all).map(function (key) {
-        return '<option value="' + key + '">' + (all[key].label || key) + '</option>';
+        return '<option value="' + escapeHtml(key) + '">'
+            + escapeHtml(all[key].label || key) + '</option>';
     }).join('');
 };
 

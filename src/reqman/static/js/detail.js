@@ -206,12 +206,26 @@
 
     var RENDERERS = { card: renderCard, set: renderSet, aircraft: renderAircraft };
 
-    /** 记录已删除：只留提示与关闭，不留编辑/删除（避免对不存在的记录操作）。 */
-    function showMissing(options) {
-        byId('detailContent').innerHTML = '<div class="alert alert-secondary mb-0">该记录已删除'
-            + ((options && options.missingNote) || '') + '</div>';
+    // 请求超时：服务端挂起时不能让弹窗永久停在「加载中」
+    var REQUEST_TIMEOUT_MS = 10000;
+    // 请求序号：快速连点两条记录时只认最后一次，避免慢的旧响应覆盖新内容
+    var reqSeq = 0;
+
+    function showNotice(html) {
+        byId('detailContent').innerHTML = html;
         toggleFooterActions(false);
         showModal();
+    }
+
+    /** 记录已删除：只留提示与关闭，不留编辑/删除（避免对不存在的记录操作）。 */
+    function showMissing(options) {
+        showNotice('<div class="alert alert-secondary mb-0">该记录已删除'
+            + ((options && options.missingNote) || '') + '</div>');
+    }
+
+    /** 加载失败（超时/网络/服务端）：与「记录已删除」区分，否则会误导排查方向。 */
+    function showLoadError(message) {
+        showNotice('<div class="alert alert-warning mb-0">' + escapeHtml(message) + '</div>');
     }
 
     function toggleFooterActions(enabled) {
@@ -236,14 +250,26 @@
     function wireFooter(type, d) {
         var acts = actions[type] || {};
         var typeLabel = TITLES[type].replace('详情', '');
+        var isCancelled = (type === 'card' && !!d.cancelled);
+        // 页面是否自带作废语义（作废页注册了 restore）。日志页等未注册，
+        // 此时不能套用普通工卡动作：/card/<id>/edit 对作废卡会直接跳回清单。
+        var pageHandlesCancelled = typeof acts.restore === 'function';
 
         var editBtn = byId('detailEditBtn');
         editBtn.classList.remove('d-none');
-        editBtn.onclick = function () { acts.edit(d); };
+        if (isCancelled && !pageHandlesCancelled) {
+            editBtn.textContent = '去作废页编辑';
+            editBtn.title = '作废工卡需在「作废工卡」页编辑';
+            editBtn.onclick = function () { window.location.href = '/card/cancelled'; };
+        } else {
+            editBtn.textContent = '编辑';
+            editBtn.title = '';
+            editBtn.onclick = function () { acts.edit(d); };
+        }
 
         // 恢复：仅作废工卡且页面注册了恢复动作时出现，放在右侧常用操作区
         var restoreBtn = byId('detailRestoreBtn');
-        if (type === 'card' && d.cancelled && typeof acts.restore === 'function') {
+        if (isCancelled && pageHandlesCancelled) {
             restoreBtn.classList.remove('d-none');
             restoreBtn.onclick = function () { acts.restore(d); };
         } else {
@@ -253,12 +279,21 @@
         // 删除：独占左下角，点击先关弹窗再删除
         var delBtn = byId('detailDeleteBtn');
         delBtn.classList.remove('d-none');
-        delBtn.setAttribute('data-url', acts.deleteUrl(d));
+        if (isCancelled && !pageHandlesCancelled) {
+            // 未注册作废语义的页面上，按「彻底删除」处理并给出不可恢复提示
+            delBtn.setAttribute('data-url', '/card/cancelled/' + d.id + '/delete');
+            delBtn.setAttribute('data-confirm',
+                '确认彻底删除作废工卡 ' + (d.task_code || '') + '？删除后不可恢复。');
+        } else {
+            delBtn.setAttribute('data-url', acts.deleteUrl(d));
+            delBtn.setAttribute('data-confirm', acts.deleteConfirm(d, typeLabel));
+        }
         delBtn.setAttribute('data-id', d.id);
-        delBtn.setAttribute('data-confirm', acts.deleteConfirm(d, typeLabel));
         delBtn.onclick = function () {
+            // 先隐藏详情，避免删除后仍停留在已删记录上；确认框在 DOM 中更靠后，不会被遮住
+            var self = this;
             hideModal();
-            window.ListUI.delFrom(this);
+            window.ListUI.delFrom(self);
         };
     }
 
@@ -269,31 +304,74 @@
      * @param {object} [options] { missingNote: 记录不存在时附加的 HTML 片段 }
      */
     function open(type, id, options) {
-        var endpoint = ENDPOINTS[type];
-        if (!endpoint) {
+        if (!ENDPOINTS[type]) {
             window.showToast('不支持的详情类型：' + type, 'error');
             return;
         }
+        var myReq = ++reqSeq;
         byId('detailModalTitle').textContent = TITLES[type];
-        byId('detailContent').innerHTML = '<p class="text-muted mb-0">加载中…</p>';
-        toggleFooterActions(false);
-        showModal();
+        showNotice('<p class="text-muted mb-0">加载中…</p>');
 
-        fetch(endpoint(id), { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        var controller = (typeof window.AbortController === 'function')
+            ? new window.AbortController() : null;
+        var timer = null;
+        // 超时用 Promise.race 兜底，而不是只依赖 abort()：
+        // 只 abort 的话，若请求被上层包装（或环境不支持 reject），界面会一直停在「加载中」。
+        var timeoutPromise = new Promise(function (_resolve, reject) {
+            timer = window.setTimeout(function () {
+                if (controller) controller.abort();
+                var e = new Error('timeout');
+                e.name = 'AbortError';
+                reject(e);
+            }, REQUEST_TIMEOUT_MS);
+        });
+
+        function cleanup() {
+            if (timer) window.clearTimeout(timer);
+        }
+
+        var request = fetch(ENDPOINTS[type](id), {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            signal: controller ? controller.signal : undefined
+        })
             .then(function (r) {
-                if (!r.ok) throw new Error('not found');
-                return r.json();
-            })
+                if (r.ok) return r.json();
+                var httpErr = new Error('HTTP ' + r.status);
+                httpErr.status = r.status;
+                throw httpErr;
+            });
+
+        Promise.race([request, timeoutPromise])
             .then(function (res) {
-                if (!res || res.success === false) throw new Error('not found');
+                cleanup();
+                if (myReq !== reqSeq) return;   // 已有更新的请求，丢弃过期响应
+                if (!res || res.success === false) {
+                    var bad = new Error('invalid payload');
+                    bad.status = 404;
+                    throw bad;
+                }
                 var d = res.data || res;
-                if (type === 'card' && d.cancelled) byId('detailModalTitle').textContent = '作废工卡详情';
+                if (type === 'card' && d.cancelled) {
+                    byId('detailModalTitle').textContent = '作废工卡详情';
+                }
                 byId('detailContent').innerHTML = RENDERERS[type](d);
                 toggleFooterActions(true);
                 wireFooter(type, d);
                 showModal();
             })
-            .catch(function () { showMissing(options); });
+            .catch(function (err) {
+                cleanup();
+                if (myReq !== reqSeq) return;
+                if (err && err.name === 'AbortError') {
+                    showLoadError('加载超时，请稍后重试');
+                    return;
+                }
+                if (err && err.status === 404) {
+                    showMissing(options);
+                    return;
+                }
+                showLoadError('加载失败，请稍后重试');
+            });
     }
 
     /** 覆盖某类型的默认动作（作废页用它接管编辑/恢复）。 */

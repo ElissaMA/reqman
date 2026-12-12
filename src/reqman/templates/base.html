@@ -32,6 +32,29 @@
 </script>
 
 <a href="#main-content" class="skip-link">跳到主内容</a>
+{# 统一详情弹窗：工卡/工卡组/飞机共用，由 static/js/detail.js 填充内容。
+   位置刻意放在页面内容之前：Bootstrap 弹窗 z-index 相同，叠放由 DOM 顺序决定，
+   放前面可保证页面内的编辑弹窗、确认框都天然盖在它上面，无需等待关闭动画。
+   删除按钮独占左下角，与右侧常用的编辑/关闭拉开距离，避免误点。 #}
+<div class="modal fade" id="detailModal" tabindex="-1" aria-labelledby="detailModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="detailModalTitle">详情</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body" id="detailContent"><p class="text-muted mb-0">加载中…</p></div>
+            <div class="modal-footer detail-footer">
+                <button type="button" class="btn btn-outline-danger btn-sm" id="detailDeleteBtn">删除</button>
+                <span class="detail-footer-gap" aria-hidden="true"></span>
+                <button type="button" class="btn btn-outline-success btn-sm d-none" id="detailRestoreBtn">恢复</button>
+                <button type="button" class="btn btn-outline-primary btn-sm" id="detailEditBtn">编辑</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="app-shell">
     <aside class="side-nav" aria-label="主导航">
         <div class="side-brand">
@@ -102,27 +125,6 @@
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-outline-secondary btn-sm" data-role="cancel">取消</button>
                 <button type="button" class="btn btn-primary btn-sm" data-role="ok">确认</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-{# 统一详情弹窗：工卡/工卡组/飞机共用，由 static/js/detail.js 填充内容。
-   删除按钮独占左下角，与右侧常用的编辑/关闭拉开距离，避免误点。 #}
-<div class="modal fade" id="detailModal" tabindex="-1" aria-labelledby="detailModalTitle" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 class="modal-title fs-5" id="detailModalTitle">详情</h2>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-            </div>
-            <div class="modal-body" id="detailContent"><p class="text-muted mb-0">加载中…</p></div>
-            <div class="modal-footer detail-footer">
-                <button type="button" class="btn btn-outline-danger btn-sm" id="detailDeleteBtn">删除</button>
-                <span class="detail-footer-gap" aria-hidden="true"></span>
-                <button type="button" class="btn btn-outline-success btn-sm d-none" id="detailRestoreBtn">恢复</button>
-                <button type="button" class="btn btn-outline-primary btn-sm" id="detailEditBtn">编辑</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
             </div>
         </div>
     </div>

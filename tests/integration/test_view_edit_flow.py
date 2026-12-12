@@ -89,12 +89,9 @@ class TestNoRowLevelActions:
         edit_at = block.index("detailEditBtn")
         assert del_at < gap_at < edit_at, "顺序应为 删除 → 间隔 → 编辑"
 
-    def test_delete_closes_modal_first(self):
-        """弹窗内删除必须先关弹窗，否则删除后仍显示已删记录。"""
-        js = _detail_js()
-        idx_hide = js.index("hideModal();")
-        idx_del = js.index("ListUI.delFrom(this)")
-        assert idx_hide < idx_del, "删除前未先关闭弹窗"
+    # 删除/编辑/恢复"先关详情再做动作"的校验，统一放在
+    # tests/integration/test_detail_unified.py::TestModalStackingFix
+    # （用完整调用形态断言更严格），此处不重复。
 
 
 class TestSetJumpButton:

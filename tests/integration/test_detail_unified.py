@@ -121,3 +121,117 @@ class TestCancelledOverrides:
         assert "function openEdit(d)" in src
         assert "function restoreCard(d)" in src
         assert "findCard" not in src
+
+
+class TestModalStacking:
+    """弹窗叠放：详情弹窗必须先于页面内容，后开的弹窗才能盖住它。
+
+    Bootstrap 弹窗 z-index 相同，叠放由 DOM 顺序决定。详情弹窗最初放在页面内容
+    之后，作废页的内联编辑弹窗、恢复/删除确认框都被它盖住，按钮看起来失效。
+    根因是位置，不是时序——把详情弹窗前移即可，无需等待关闭动画。
+    """
+
+    def test_detail_modal_precedes_page_content(self):
+        base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
+        detail_at = base.index('id="detailModal"')
+        content_at = base.index("{% block content %}")
+        assert detail_at < content_at, "详情弹窗必须在页面内容之前，否则会盖住页面内弹窗"
+
+    def test_confirm_modal_follows_content(self):
+        """全局确认框在内容之后，因此也盖在详情弹窗之上。"""
+        base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
+        assert base.index('id="globalConfirmModal"') > base.index("{% block content %}")
+
+    def test_actions_call_handlers_directly(self):
+        """无需等待关闭动画：动作直接执行，由 DOM 顺序保证新弹窗在上层。"""
+        js = _js()
+        assert "closeThen" not in js, "不应再依赖等待弹窗关闭的时序技巧"
+        assert "acts.edit(d)" in js
+        assert "acts.restore(d)" in js
+
+    def test_delete_hides_detail_before_confirm(self):
+        """删除后不应还停在已删记录的详情上。"""
+        js = _js()
+        idx_hide = js.index("hideModal();")
+        idx_del = js.index("ListUI.delFrom(self)")
+        assert idx_hide < idx_del
+
+
+class TestRequestRobustness:
+    """请求竞态与超时：避免显示错误记录、避免永久停在「加载中」。"""
+
+    def test_stale_response_discarded(self):
+        js = _js()
+        assert "var reqSeq = 0;" in js
+        assert "++reqSeq" in js
+        assert js.count("myReq !== reqSeq") >= 2, "成功与失败分支都要丢弃过期响应"
+
+    def test_timeout_uses_race_not_only_abort(self):
+        """只依赖 abort() 时，请求被包装就会失效，必须另有竞速兜底。"""
+        js = _js()
+        assert "REQUEST_TIMEOUT_MS" in js
+        assert "Promise.race([request, timeoutPromise])" in js
+        assert "AbortController" in js
+
+    def test_deleted_and_failed_are_distinct(self):
+        """「记录已删除」与「加载失败/超时」不能混为一谈，否则误导排查。"""
+        js = _js()
+        assert "function showMissing(" in js
+        assert "function showLoadError(" in js
+        assert "该记录已删除" in js
+        assert "加载超时" in js
+        assert "加载失败" in js
+
+    def test_404_maps_to_missing(self):
+        js = _js()
+        assert "err.status === 404" in js
+
+
+class TestCancelledRecordActions:
+    """未注册作废语义的页面（如日志页）打开作废卡时，动作必须换成语义正确的。"""
+
+    def test_detects_page_without_cancelled_semantics(self):
+        js = _js()
+        assert "pageHandlesCancelled" in js
+        assert "typeof acts.restore === 'function'" in js
+
+    def test_edit_redirects_to_cancelled_page(self):
+        js = _js()
+        assert "去作废页编辑" in js
+        assert "'/card/cancelled'" in js
+
+    def test_delete_uses_cancelled_endpoint_and_warning(self):
+        js = _js()
+        assert "/card/cancelled/' + d.id + '/delete" in js
+        assert "删除后不可恢复" in js
+
+    def test_cancelled_page_still_overrides(self):
+        """作废页自身仍走内联编辑与恢复，不被上面的通用处理覆盖。"""
+        src = _tpl("cancelled.html")
+        assert "restore: function (d) { restoreCard(d); }" in src
+
+
+class TestLabelFallbacks:
+    def test_macro_has_label_fallback(self):
+        """漏传 labels 时下拉不能变成空选项（静默失效）。"""
+        tpl = (TEMPLATES / "macros" / "tables.html").read_text(encoding="utf-8")
+        assert "{'AMM': 'AMM', 'IPC': 'IPC'}" in tpl, "缺少 labels 兜底字典"
+
+    def test_macro_renders_options_without_labels(self):
+        """实证：不传 labels 也能渲染出选项。"""
+        from jinja2 import Environment, FileSystemLoader
+
+        env = Environment(loader=FileSystemLoader(str(TEMPLATES)))
+        tpl = env.from_string(
+            '{% import "macros/tables.html" as t %}'
+            '{{ t.manual_row("AMM", "71-13-00-010-010-A", "") }}')
+        html = tpl.render()
+        assert '<option value="AMM"' in html
+        assert '<option value="IPC"' in html
+
+    def test_options_escape_labels(self):
+        js = (TEMPLATES.parent / "static" / "js" / "reqman.js").read_text(encoding="utf-8")
+        start = js.index("reqmanManualOptions")
+        block = js[start:start + 420]
+        assert "escapeHtml(key)" in block
+        assert "escapeHtml(all[key].label" in block

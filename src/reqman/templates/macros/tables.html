@@ -195,8 +195,9 @@
 {% set _patterns = patterns or {} %}
 {% set _hints = hints or {} %}
 {% set _placeholders = placeholders or {} %}
-{#- 类型显示名同样取自 Python 单一来源，避免「下拉写件号、详情写 PNR」 -#}
-{% set _labels = labels or {} %}
+{#- 类型显示名同样取自 Python 单一来源，避免「下拉写件号、详情写 PNR」。
+    兜底不可为空：漏传 labels 时若得到空字典，下拉会渲染成空选项（静默失效）。 -#}
+{% set _labels = labels or {'AMM': 'AMM', 'IPC': 'IPC'} %}
 <tr>
     <td>
         {% if editable %}
