@@ -44,7 +44,6 @@
                             <option value="3">近3个月</option>
                             <option value="12">近一年</option>
                         </select></th>
-                        <th></th>
                     </tr>
                     <tr>
                         <th>名称</th>
@@ -55,7 +54,6 @@
                         <th class="text-center">航材数</th>
                         <th class="text-center">手册数</th>
                         <th style="width:120px" class="sortable text-center" data-col="7" onclick="AppFilter.sort(document.getElementById('setTable'),7)">新建/编辑日期 <span class="sort-arrow" data-dir="desc">▼</span></th>
-                        <th style="width:120px" class="text-center">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -71,16 +69,10 @@
                         <td class="text-center" data-search-text="{% for m in set.materials %}{{ m.material_name }} {{ m.part_number or '' }} {% endfor %}">{{ set.materials|length }}</td>
                         <td class="text-center" data-search-text="{% for m in set.manuals %}{{ m.type }} {{ m.chapter }} {{ m.label or '' }} {% endfor %}">{{ set.manuals|length }}</td>
                         <td class="text-center">{{ set.log_time or '—' }}</td>
-                        <td class="text-center text-nowrap" onclick="event.stopPropagation()">
-                            <div class="table-action">
-                                <button type="button" onclick="ListUI.openEditor('/card/sets/{{ set.id }}/edit')" class="btn btn-outline-primary btn-sm py-0">编辑</button>
-                                <button type="button" data-url="/card/sets/{{ set.id }}/delete" data-id="{{ set.id }}" data-confirm="确认删除工卡组 {{ set.name }}？关联工卡将解除绑定。" onclick="event.stopPropagation();ListUI.delFrom(this)" class="btn btn-outline-danger btn-sm py-0">删除</button>
-                            </div>
-                        </td>
                     </tr>
                 {% endfor %}
                 {% else %}
-                    {{ list.empty_state('暂无工卡组，点击右上角新增', '/card/sets/new', '新增工卡组', colspan=9, open_modal=True) }}
+                    {{ list.empty_state('暂无工卡组，点击右上角新增', '/card/sets/new', '新增工卡组', colspan=8, open_modal=True) }}
                 {% endif %}
                 </tbody>
             </table>
@@ -96,6 +88,8 @@
         </div>
         <div class="modal-body" id="setDetailContent"><p class="text-muted">点击行加载...</p></div>
         <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary btn-sm" id="setDetailEditBtn">编辑</button>
+            <button type="button" class="btn btn-outline-danger btn-sm" id="setDetailDeleteBtn">删除</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
         </div>
     </div></div>
@@ -107,8 +101,8 @@
 <script>
 var sets = [{% for set in sets %}{{ set|tojson }}{% if not loop.last %},{% endif %}{% endfor %}];
 
-// 筛选框 → 列映射（0=名称 1=专业 2=提醒类型 4=工具 5=航材 6=新建/编辑日期）
-['fName:0', 'fCat:1', 'fReminder:2', 'fTool:4', 'fMat:5'].forEach(function (p) {
+// 筛选框 → 列映射（0=名称 1=专业 2=提醒类型 4=工具 5=航材 6=手册）
+['fName:0', 'fCat:1', 'fReminder:2', 'fTool:4', 'fMat:5', 'fMan:6'].forEach(function (p) {
     var id = p.split(':')[0], col = p.split(':')[1];
     var el = document.getElementById(id);
     if (el) el.setAttribute('data-col', col);
@@ -118,6 +112,12 @@ document.addEventListener('DOMContentLoaded', function () {
     // 默认按「新建/编辑日期」倒序展示（与工卡列表一致）
     var tbl = document.getElementById('setTable');
     if (tbl) AppFilter.sort(tbl, 7);
+    // 由工卡清单的「所属工卡组」按钮跳转而来：自动打开该组详情
+    var openId = new URLSearchParams(window.location.search).get('open');
+    if (openId) {
+        var targetId = parseInt(openId, 10);
+        if (!isNaN(targetId)) showSetDetail(targetId);
+    }
 });
 
 
@@ -187,7 +187,7 @@ function showSetDetail(id) {
     if (d.manuals && d.manuals.length) {
         h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:14%">类型</th><th style="width:44%">章节号</th><th style="width:42%">标题</th></tr></thead><tbody>';
         d.manuals.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(m.type) || '—') + '</td>'
+            h += '<tr><td>' + (escapeHtml(reqmanManualLabel(m.type)) || '—') + '</td>'
                + '<td class="text-break small font-monospace">' + (escapeHtml(m.chapter) || '—') + '</td>'
                + '<td class="text-break small">' + (escapeHtml(m.label) || '—') + '</td></tr>';
         });
@@ -202,13 +202,21 @@ function showSetDetail(id) {
         + (escapeHtml(d.description) || '—') + '</div></div>';
 
     document.getElementById('setDetailContent').innerHTML = h;
+    // 编辑/删除只在查看弹窗底部提供：编辑是进入编辑页的唯一入口
+    var editBtn = document.getElementById('setDetailEditBtn');
+    editBtn.onclick = function () { ListUI.openEditor('/card/sets/' + d.id + '/edit'); };
+    var delBtn = document.getElementById('setDetailDeleteBtn');
+    delBtn.setAttribute('data-url', '/card/sets/' + d.id + '/delete');
+    delBtn.setAttribute('data-id', d.id);
+    delBtn.setAttribute('data-confirm', '确认删除工卡组 ' + (d.name || '') + '？关联工卡将解除绑定。');
+    delBtn.onclick = function () {
+        var el = document.getElementById('setDetailModal');
+        var inst = bootstrap.Modal.getInstance(el);
+        if (inst) inst.hide();
+        ListUI.delFrom(this);
+    };
     new bootstrap.Modal(document.getElementById('setDetailModal')).show();
 }
 
-['fName:0','fCat:1','fReminder:2'].forEach(function(p) {
-    var id = p.split(':')[0], col = p.split(':')[1];
-    var el = document.getElementById(id);
-    if (el) el.setAttribute('data-col', col);
-});
 </script>
 {% endblock %}

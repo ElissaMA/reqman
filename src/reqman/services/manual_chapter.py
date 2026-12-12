@@ -53,6 +53,14 @@ TYPE_HINT = {
     TYPE_PNR_IPC: "件号无固定格式，如 245512-5；导出该件号的互换性（PNR-IPC）页面",
 }
 
+# 类型显示名（下拉选项与只读展示共用，避免「下拉写件号、详情写 PNR」的不一致）
+TYPE_LABEL = {
+    TYPE_AMM: "AMM",
+    TYPE_IPC: "IPC",
+    TYPE_PNR: "件号",
+    TYPE_PNR_IPC: "互换性",
+}
+
 # AMM：NN-NN-NN-NNN-NNN-X
 _AMM_RE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Z]$")
 # IPC：NN-NN-NN-NN[A]（末段字母可选）

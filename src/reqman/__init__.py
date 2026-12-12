@@ -220,11 +220,17 @@ def create_app(db_file=None, cookie_file=None):
         避免前端放行而后端拒绝。模板直接取这三个变量；
         base.html 另将其序列化给 JS，供切换类型与动态加行时使用。
         """
-        from .services.manual_chapter import HTML_PATTERN, TYPE_HINT, TYPE_PLACEHOLDER
+        from .services.manual_chapter import (
+            HTML_PATTERN,
+            TYPE_HINT,
+            TYPE_LABEL,
+            TYPE_PLACEHOLDER,
+        )
         return {
             "manual_pattern": HTML_PATTERN,
             "manual_hint": TYPE_HINT,
             "manual_placeholder": TYPE_PLACEHOLDER,
+            "manual_labels": TYPE_LABEL,
         }
 
     logger.info("应用初始化完成")

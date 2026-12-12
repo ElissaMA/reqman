@@ -6,7 +6,18 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.10.0] - Unreleased
+## [3.10.1] - Unreleased
+
+- fix: 日志页详情缺参考手册——`renderCardPreview` 比清单页详情少「📖 参考手册」与「编写日期」两块，`renderSetPreview` 少「参考手册」。点开历史日志看不到手册数据，已补齐并与清单页字段顺序、表头结构对齐
+- feat: 工卡/工卡组/作废工卡/飞机四个清单移除行末「操作」列，编辑、删除（作废页含恢复）统一移到查看弹窗底部；编辑成为进入编辑页的唯一入口。改动后表头/筛选行/数据单元格/空状态 colspan 四者列数一致（11/8/8/7）
+- feat: 工卡清单「所属工卡组」改为跳转按钮——浅蓝胶囊 + 文件夹图标 + ↗ 箭头，与行内纯文本明显区分；`title` 明示「不会打开本工卡详情」，点击时 `stopPropagation` 并跳转 `/card/sets?open=<id>`，落地页自动弹出该组详情（复用 sets 页已有渲染，零重复代码）
+- fix: 手册筛选框无效果——3.9.0 新增的「搜索手册」框未加入 `data-col` 列映射（工卡页漏 `fMan:9`、工卡组页漏 `fMan:6`），而 `AppFilter.filter` 对缺失 `data-col` 的控件静默跳过，表现为输入无反应；同时删除工卡组页末尾一份冗余的子集映射块
+- fix: 手册类型显示名不一致——下拉写「件号」「互换性」，而详情弹窗与动态加行显示原始值 `PNR` / `PNR-IPC`。新增 `TYPE_LABEL` 单一来源，下拉选项、动态加行、四个详情渲染器与前端 meta 全部改用它
+
+> 一致性核查结论：`form.html` / `set_form.html` 编辑页 5 个模块（基本信息/工具/航材/提醒/参考手册）齐全无需改；
+> `aircraft_form.html` 仅飞机基础信息，本就不含工具/航材/手册，属正确设计。
+
+## [3.10.0] - 2026-12-08
 
 - feat: 参考手册新增「互换性」类型（内部值 `PNR-IPC`）——输入单个件号，导出该件号的互换性页面（Part Number / Keyword / Vendor Code / Supplier Code / DRAWING 等 + Local Manufacture 原材料与 Dimensions）
 - fix: 互换性打印流程与文档页不同：点击 PNR 卡片后**页面停留搜索页**（不切文档视图，READY.task 恒 False），右侧面板的 Print 按钮**没有 PRINT 二次确认框**，popup 为 about:blank、无 Airbus 页眉（互换性页本无页眉）。因此新增专用 `export_pnr_interchange`，不用 `wait_task_ready` 判定就绪，改为等面板出现 Part Number 表头

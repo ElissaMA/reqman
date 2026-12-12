@@ -163,7 +163,7 @@
 
 
 {% macro manual_table(manuals, editable=true, show_delete=true,
-                        patterns=none, hints=none, placeholders=none) %}
+                        patterns=none, hints=none, placeholders=none, labels=none) %}
 <div class="table-responsive">
     <table class="table table-bordered table-sm mb-0" id="manualTable">
         <thead>
@@ -178,7 +178,7 @@
             {% if manuals %}
             {% for m in manuals %}
             {{ manual_row(m.type, m.chapter, m.label, editable, show_delete,
-                          patterns, hints, placeholders) }}
+                          patterns, hints, placeholders, labels) }}
             {% endfor %}
             {% elif not editable %}
             <tr><td colspan="4" class="text-muted text-center py-2">无</td></tr>
@@ -190,23 +190,24 @@
 
 
 {% macro manual_row(manual_type, chapter, label, editable=true, show_delete=true,
-                       patterns=none, hints=none, placeholders=none) %}
+                       patterns=none, hints=none, placeholders=none, labels=none) %}
 {#- 元数据不在模板内硬编码：调用方从 context（Python 单一来源）传入 -#}
 {% set _patterns = patterns or {} %}
 {% set _hints = hints or {} %}
 {% set _placeholders = placeholders or {} %}
+{#- 类型显示名同样取自 Python 单一来源，避免「下拉写件号、详情写 PNR」 -#}
+{% set _labels = labels or {} %}
 <tr>
     <td>
         {% if editable %}
         <select class="form-select form-select-sm" name="manual_type[]" aria-label="手册类型"
                 onchange="reqmanSyncManualPattern(this)">
-            <option value="AMM" {{ 'selected' if manual_type == 'AMM' }}>AMM</option>
-            <option value="IPC" {{ 'selected' if manual_type == 'IPC' }}>IPC</option>
-            <option value="PNR" {{ 'selected' if manual_type == 'PNR' }}>件号</option>
-            <option value="PNR-IPC" {{ 'selected' if manual_type == 'PNR-IPC' }}>互换性</option>
+            {%- for _code, _name in _labels.items() %}
+            <option value="{{ _code }}" {{ 'selected' if manual_type == _code }}>{{ _name }}</option>
+            {%- endfor %}
         </select>
         {% else %}
-        {{ manual_type or '-' }}
+        {{ _labels.get(manual_type, manual_type) if manual_type else '-' }}
         {% endif %}
     </td>
     <td>

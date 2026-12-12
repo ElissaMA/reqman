@@ -677,6 +677,21 @@ function reqmanManualMeta() {
     return window.__REQMAN_MANUAL_META__ || {};
 }
 
+// 手册类型的显示名（下拉与只读展示共用，避免「下拉写件号、详情写 PNR」）
+window.reqmanManualLabel = function (type) {
+    var all = reqmanManualMeta();
+    var meta = all[(type || '').toUpperCase()] || {};
+    return meta.label || type || '';
+};
+
+// 动态加行用的类型选项：由元数据生成，新增类型时无需改模板
+window.reqmanManualOptions = function () {
+    var all = reqmanManualMeta();
+    return Object.keys(all).map(function (key) {
+        return '<option value="' + key + '">' + (all[key].label || key) + '</option>';
+    }).join('');
+};
+
 window.reqmanSyncManualPattern = function (selectEl) {
     var row = selectEl && selectEl.closest('tr');
     if (!row) return;

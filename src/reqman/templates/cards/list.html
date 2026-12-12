@@ -76,7 +76,6 @@
                             <option value="3">近3个月</option>
                             <option value="12">近一年</option>
                         </select></th>
-                        <th></th>
                     </tr>
                     <tr>
                         <th>工卡号</th>
@@ -90,7 +89,6 @@
                         <th class="text-center">航材数</th>
                         <th class="text-center">手册数</th>
                         <th style="width:120px" class="sortable text-center" data-col="10" onclick="AppFilter.sort(document.getElementById('cardTable'),10)">新建/编辑日期 <span class="sort-arrow" data-dir="desc">▼</span></th>
-                        <th style="width:120px" class="text-center">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -103,22 +101,16 @@
                         <td>{{ card.category }}</td>
                         <td>{{ card.reminder_type or '-' }}</td>
                         <td>{{ card.task_type or '-' }}</td>
-                        <td>{{ card.set_name or '-' }}</td>
+                        <td>{% if card.set_id %}<button type="button" class="set-jump-btn" data-set-jump="{{ card.set_id }}" title="跳转查看工卡组「{{ card.set_name }}」（不会打开本工卡详情）"><span class="set-jump-icon" aria-hidden="true">&#x1F4C1;</span><span class="set-jump-name">{{ card.set_name }}</span><span class="set-jump-arrow" aria-hidden="true">&#x2197;</span></button>{% else %}<span class="text-muted">—</span>{% endif %}</td>
                         <td>{{ (card.write_date or '')[:10] or '—' }}</td>
                         <td class="text-center" data-search-text="{% for t in card.tools %}{{ t.device_name }} {{ t.part_number or '' }} {% endfor %}">{{ card.tools|length }}</td>
                         <td class="text-center" data-search-text="{% for m in card.materials %}{{ m.material_name }} {{ m.part_number or '' }} {% endfor %}">{{ card.materials|length }}</td>
                         <td class="text-center" data-search-text="{% for m in card.manuals %}{{ m.type }} {{ m.chapter }} {{ m.label or '' }} {% endfor %}">{{ card.manuals|length }}</td>
                         <td class="text-center">{{ card.log_time or '—' }}</td>
-                        <td class="text-center text-nowrap" data-no-row-click>
-                            <div class="table-action">
-                                <button type="button" data-edit-url="/card/{{ card.id }}/edit" class="btn btn-outline-primary btn-sm py-0">编辑</button>
-                                <button type="button" data-url="/card/{{ card.id }}/delete" data-id="{{ card.id }}" data-confirm="确认删除工卡 {{ card.task_code }}？" data-row-action="delete" class="btn btn-outline-danger btn-sm py-0">删除</button>
-                            </div>
-                        </td>
                     </tr>
                 {% endfor %}
                 {% else %}
-                    {{ list.empty_state('暂无工卡数据，点击右上角新增', '/card/new', '新增工卡', colspan=12, open_modal=True) }}
+                    {{ list.empty_state('暂无工卡数据，点击右上角新增', '/card/new', '新增工卡', colspan=11, open_modal=True) }}
                 {% endif %}
                 </tbody>
             </table>
@@ -134,6 +126,8 @@
         </div>
         <div class="modal-body" id="detailContent"><p class="text-muted">点击行加载...</p></div>
         <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary btn-sm" id="detailEditBtn">编辑</button>
+            <button type="button" class="btn btn-outline-danger btn-sm" id="detailDeleteBtn">删除</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
         </div>
     </div></div>
@@ -202,7 +196,7 @@ function showDetail(id) {
     if (d.manuals && d.manuals.length) {
         h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:14%">类型</th><th style="width:44%">章节号</th><th style="width:42%">标题</th></tr></thead><tbody>';
         d.manuals.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(m.type) || '—') + '</td>'
+            h += '<tr><td>' + (escapeHtml(reqmanManualLabel(m.type)) || '—') + '</td>'
                + '<td class="text-break small font-monospace">' + (escapeHtml(m.chapter) || '—') + '</td>'
                + '<td class="text-break small">' + (escapeHtml(m.label) || '—') + '</td></tr>';
         });
@@ -215,10 +209,23 @@ function showDetail(id) {
     h += '<div class="mb-0"><label class="form-label small fw-bold">备注</label><div class="text-muted">'
         + (escapeHtml(d.remark) || '—') + '</div></div>';
     document.getElementById('detailContent').innerHTML = h;
+    // 编辑/删除只在查看弹窗底部提供：编辑是进入编辑页的唯一入口
+    var editBtn = document.getElementById('detailEditBtn');
+    editBtn.onclick = function () { ListUI.openEditor('/card/' + d.id + '/edit'); };
+    var delBtn = document.getElementById('detailDeleteBtn');
+    delBtn.setAttribute('data-url', '/card/' + d.id + '/delete');
+    delBtn.setAttribute('data-id', d.id);
+    delBtn.setAttribute('data-confirm', '确认删除工卡 ' + (d.task_code || '') + '？');
+    delBtn.onclick = function () {
+        var el = document.getElementById('detailModal');
+        var inst = bootstrap.Modal.getInstance(el);
+        if (inst) inst.hide();
+        ListUI.delFrom(this);
+    };
     new bootstrap.Modal(document.getElementById('detailModal')).show();
 }
 
-['fCode:0','fDesc:1','fCat:2','fReminder:3','fType:4','fSet:5','fTool:7','fMat:8'].forEach(function(p) {
+['fCode:0','fDesc:1','fCat:2','fReminder:3','fType:4','fSet:5','fTool:7','fMat:8','fMan:9'].forEach(function(p) {
     var id = p.split(':')[0], col = p.split(':')[1];
     var el = document.getElementById(id);
     if (el) el.setAttribute('data-col', col);
@@ -322,14 +329,13 @@ document.addEventListener('DOMContentLoaded', function() {
     // 单行少约 120 字符属性（699 行约省 82KB）。
     if (tbl) {
         tbl.addEventListener('click', function(ev) {
-            var btn = ev.target.closest('[data-edit-url], [data-row-action]');
-            if (btn) {
+            // 工卡组跳转按钮：与「查看本工卡」是两类不同的点击目标，必须拦住冒泡
+            var jump = ev.target.closest('[data-set-jump]');
+            if (jump) {
                 ev.stopPropagation();
-                if (btn.hasAttribute('data-edit-url')) ListUI.openEditor(btn.getAttribute('data-edit-url'));
-                else ListUI.delFrom(btn);
+                window.location.href = '/card/sets?open=' + jump.getAttribute('data-set-jump');
                 return;
             }
-            if (ev.target.closest('[data-no-row-click]')) return;
             var row = ev.target.closest('tr.card-row');
             if (row) showDetail(parseInt(row.getAttribute('data-id'), 10));
         });

@@ -44,7 +44,6 @@
                             <option value="3">近3个月</option>
                             <option value="12">近一年</option>
                         </select></th>
-                        <th></th>
                     </tr>
                     <tr>
                         <th>工卡号</th>
@@ -55,7 +54,6 @@
                         <th>所属工卡组</th>
                         <th>编写日期</th>
                         <th style="width:120px" class="sortable text-center" data-col="7" onclick="AppFilter.sort(document.getElementById('cardTable'),7)">作废日期 <span class="sort-arrow" data-dir="desc">▼</span></th>
-                        <th style="width:200px" class="text-center">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -70,15 +68,10 @@
                         <td>{{ card.set_name or '-' }}</td>
                         <td>{{ (card.write_date or '')[:10] or '—' }}</td>
                         <td class="text-center">{{ (card.cancelled_at or '')[:10] or '—' }}</td>
-                        <td class="text-center text-nowrap" onclick="event.stopPropagation()">
-                            <button type="button" class="btn btn-outline-secondary btn-sm py-0" onclick="event.stopPropagation();openEdit({{ card.id }})">编辑</button>
-                            <button type="button" class="btn btn-outline-success btn-sm py-0" onclick="event.stopPropagation();restoreCard({{ card.id }})">恢复</button>
-                            <button type="button" data-url="/card/cancelled/{{ card.id }}/delete" data-id="{{ card.id }}" data-confirm="确认彻底删除作废工卡 {{ card.task_code }}？删除后不可恢复。" onclick="event.stopPropagation();ListUI.delFrom(this)" class="btn btn-outline-danger btn-sm py-0">彻底删除</button>
-                        </td>
                     </tr>
                 {% endfor %}
                 {% else %}
-                    {{ list.empty_state('暂无作废工卡', colspan=9) }}
+                    {{ list.empty_state('暂无作废工卡', colspan=8) }}
                 {% endif %}
                 </tbody>
             </table>
@@ -94,6 +87,9 @@
         </div>
         <div class="modal-body" id="detailContent"><p class="text-muted">点击行加载...</p></div>
         <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="cancelledEditBtn">编辑</button>
+            <button type="button" class="btn btn-outline-success btn-sm" id="cancelledRestoreBtn">恢复</button>
+            <button type="button" class="btn btn-outline-danger btn-sm" id="cancelledDeleteBtn">彻底删除</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
         </div>
     </div></div>
@@ -248,7 +244,7 @@ function showDetail(id) {
     if (d.manuals && d.manuals.length) {
         h += '<table class="table table-bordered table-sm mb-2"><thead><tr><th style="width:14%">类型</th><th style="width:44%">章节号</th><th style="width:42%">标题</th></tr></thead><tbody>';
         d.manuals.forEach(function(m) {
-            h += '<tr><td>' + (escapeHtml(m.type) || '—') + '</td>'
+            h += '<tr><td>' + (escapeHtml(reqmanManualLabel(m.type)) || '—') + '</td>'
                + '<td class="text-break small font-monospace">' + (escapeHtml(m.chapter) || '—') + '</td>'
                + '<td class="text-break small">' + (escapeHtml(m.label) || '—') + '</td></tr>';
         });
@@ -261,6 +257,27 @@ function showDetail(id) {
     h += '<div class="mb-0"><label class="form-label small fw-bold">备注</label><div class="text-muted">'
         + (escapeHtml(d.remark) || '—') + '</div></div>';
     document.getElementById('detailContent').innerHTML = h;
+    // 编辑/恢复/彻底删除只在查看弹窗底部提供（编辑是进入编辑页的唯一入口）
+    function closeDetail() {
+        var inst = bootstrap.Modal.getInstance(document.getElementById('detailModal'));
+        if (inst) inst.hide();
+    }
+    document.getElementById('cancelledEditBtn').onclick = function () {
+        closeDetail();
+        openEdit(d.id);
+    };
+    document.getElementById('cancelledRestoreBtn').onclick = function () {
+        closeDetail();
+        restoreCard(d.id);
+    };
+    var delBtn = document.getElementById('cancelledDeleteBtn');
+    delBtn.setAttribute('data-url', '/card/cancelled/' + d.id + '/delete');
+    delBtn.setAttribute('data-id', d.id);
+    delBtn.setAttribute('data-confirm', '确认彻底删除作废工卡 ' + (d.task_code || '') + '？删除后不可恢复。');
+    delBtn.onclick = function () {
+        closeDetail();
+        ListUI.delFrom(this);
+    };
     new bootstrap.Modal(document.getElementById('detailModal')).show();
 }
 

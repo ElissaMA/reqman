@@ -47,7 +47,6 @@
                         <option value="3">近3个月</option>
                         <option value="12">近一年</option>
                     </select></th>
-                    <th></th>
                 </tr>
                     <tr>
                         <th style="width:12%">飞机号</th>
@@ -57,7 +56,6 @@
                         <th style="width:12%">MSN</th>
                         <th style="width:18%">APU</th>
                         <th style="width:120px" class="sortable text-center" data-col="6" onclick="AppFilter.sort(document.getElementById('acTable'),6)">新建/编辑日期 <span class="sort-arrow" data-dir="desc">▼</span></th>
-                        <th style="width:120px" class="text-center">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -71,16 +69,10 @@
                         <td>{{ ac.msn or '-' }}</td>
                         <td>{{ ac.apu or '-' }}</td>
                         <td class="text-center">{{ ac.log_time or '—' }}</td>
-                        <td class="text-center text-nowrap" onclick="event.stopPropagation()">
-                            <div class="table-action">
-                                <button type="button" onclick="ListUI.openEditor('/card/aircraft/{{ ac.id }}/edit')" class="btn btn-outline-primary btn-sm py-0">编辑</button>
-                                <button type="button" data-url="/card/aircraft/{{ ac.id }}/delete" data-id="{{ ac.id }}" data-confirm="确认删除飞机 {{ ac.reg }}？" onclick="event.stopPropagation();ListUI.delFrom(this)" class="btn btn-outline-danger btn-sm py-0">删除</button>
-                            </div>
-                        </td>
                     </tr>
                 {% endfor %}
                 {% else %}
-                    {{ list.empty_state('暂无飞机信息，点击右上角新增', '/card/aircraft/new', '新增飞机', colspan=8, open_modal=True) }}
+                    {{ list.empty_state('暂无飞机信息，点击右上角新增', '/card/aircraft/new', '新增飞机', colspan=7, open_modal=True) }}
                 {% endif %}
                 </tbody>
             </table>
@@ -96,6 +88,8 @@
         </div>
         <div class="modal-body" id="acDetailContent"><p class="text-muted">点击行加载...</p></div>
         <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary btn-sm" id="acDetailEditBtn">编辑</button>
+            <button type="button" class="btn btn-outline-danger btn-sm" id="acDetailDeleteBtn">删除</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
         </div>
     </div></div>
@@ -174,6 +168,19 @@ function showAcDetail(id) {
     });
     h += '</tbody></table>';
     document.getElementById('acDetailContent').innerHTML = h;
+    // 编辑/删除只在查看弹窗底部提供（编辑是进入编辑页的唯一入口）
+    var editBtn = document.getElementById('acDetailEditBtn');
+    editBtn.onclick = function () { ListUI.openEditor('/card/aircraft/' + d.id + '/edit'); };
+    var delBtn = document.getElementById('acDetailDeleteBtn');
+    delBtn.setAttribute('data-url', '/card/aircraft/' + d.id + '/delete');
+    delBtn.setAttribute('data-id', d.id);
+    delBtn.setAttribute('data-confirm', '确认删除飞机 ' + (d.reg || '') + '？');
+    delBtn.onclick = function () {
+        var el = document.getElementById('acDetailModal');
+        var inst = bootstrap.Modal.getInstance(el);
+        if (inst) inst.hide();
+        ListUI.delFrom(this);
+    };
     new bootstrap.Modal(document.getElementById('acDetailModal')).show();
 }
 

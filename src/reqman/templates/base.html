@@ -24,7 +24,8 @@
     {{ _type | tojson }}: {
       pattern: {{ (manual_pattern or {}).get(_type, '') | tojson }},
       placeholder: {{ (manual_placeholder or {}).get(_type, '') | tojson }},
-      hint: {{ (manual_hint or {}).get(_type, '') | tojson }}
+      hint: {{ (manual_hint or {}).get(_type, '') | tojson }},
+      label: {{ (manual_labels or {}).get(_type, _type) | tojson }}
     }{{ ',' if not loop.last }}
     {%- endfor %}
   };
