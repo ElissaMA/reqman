@@ -23,7 +23,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "src"]
-addopts = "-v --tb=short --strict-markers -m 'not slow' --cov=reqman --cov-report=term-missing --cov-report=html"
+# coverage 按需开启：默认关掉可把整套测试从 ~130s 降到 ~40s。
+# 需要覆盖率时：.\.venv\Scripts\python.exe -m pytest -m "not slow" --cov=reqman --cov-report=term-missing
+addopts = "-v --tb=short --strict-markers -m 'not slow'"
 markers = [
     "slow: 标记运行时间较长的测试（性能测试、大数据量测试），默认跳过",
     "integration: 标记集成测试和端到端测试",

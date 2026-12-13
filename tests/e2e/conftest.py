@@ -4,8 +4,13 @@
 - 使用隔离的临时DB副本（core + runtime 双文件），结束校验真实DB未被污染
 - chromium 有头模式（headless=False），E2E_HEADLESS=1 可临时切无头
 
-运行：
-    venv\\Scripts\\python.exe -m pytest tests/e2e -m e2e -v
+运行（**必须单独进程**）：
+    venv\\Scripts\\python.exe -m pytest tests/e2e -m e2e
+
+不能与业务测试混在同一进程跑：本套件依赖 Playwright 的事件循环，而同进程里
+业务测试会调用 asyncio.run()，两者冲突会抛
+RuntimeError: asyncio.run() cannot be called from a running event loop，
+表现为几十项无关测试莫名失败（2026-12 实测）。
 """
 import hashlib
 import os

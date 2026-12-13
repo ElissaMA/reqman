@@ -15,17 +15,7 @@ class TestPnrIpcValidation:
 
         return mc
 
-    def test_type_registered(self):
-        mc = self._mc()
-        assert mc.TYPE_PNR_IPC == "PNR-IPC"
-        assert mc.TYPE_PNR_IPC in mc.MANUAL_TYPES
-        assert mc.TYPE_PNR_IPC in mc.TYPE_PLACEHOLDER
-        assert mc.TYPE_PNR_IPC in mc.TYPE_HINT
 
-    def test_no_pattern_mechanism(self):
-        """前端 pattern 机制已整体移除（空 pattern 属性会锁死表单）。"""
-        mc = self._mc()
-        assert not hasattr(mc, "HTML_PATTERN")
 
     def test_accepts_real_part_numbers(self):
         mc = self._mc()

@@ -1,4 +1,4 @@
-# ReqMan 定检准备系统 V3.10.7
+# ReqMan 定检准备系统 V3.10.8
 
 > 飞机定检全流程数字化管理 · 本地轻量 Web · 只读对接川航 AMRO
 
@@ -104,6 +104,28 @@ python src/reqman/app.py       # 或双击 start.bat
 ### 操作日志
 
 所有人工增删改自动记录，倒序展示、可滚动，用于审计与追溯（版本检查属系统行为不记日志）。
+
+## 测试
+
+分四类，按需运行（默认已是「快速回归」，不要每次都付全量代价）：
+
+| 目的 | 命令 | 规模 | 耗时 |
+|---|---|---|---|
+| 日常回归（默认） | `pytest` | 1008 项 | 约 47s |
+| 覆盖率报告 | `pytest --cov=reqman --cov-report=term-missing` | 1008 项 | 约 76s |
+| 浏览器端到端 | `pytest tests/e2e -m e2e` | 17 项 | 约 26s |
+| 批量数据/并发性能 | `pytest -m slow` | 4 项 | 约 30s |
+
+要点：
+- **coverage 默认关闭**（开启会让耗时 47s → 76s）。CI 里显式开启，本地按需。
+- **e2e 必须单独进程运行**：它依赖 Playwright 的事件循环，与业务测试里的
+  `asyncio.run()` 同进程会抛 `RuntimeError: asyncio.run() cannot be called from
+  a running event loop`。所以不要用「一次命令跑全部」。
+- e2e 需要本机有 Chromium（`python -m playwright install chromium`）且
+  `data/reqman_db.json` 存在（它在 .gitignore 里，CI 无此文件会自动 skip），
+  因此 e2e 定位为**本地改动前端后的回归**，不进 CI。
+- 测试分层原则：**不做源码字符串存在性断言**（注入缺陷时易假绿），关键行为用
+  渲染结果或真实浏览器验证；分层见 `tests/test_page_data_completeness.py` 顶部说明。
 
 ## 部署与运维
 

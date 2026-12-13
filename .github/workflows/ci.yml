@@ -32,4 +32,6 @@ jobs:
         run: python -c "from scripts.lib.import_vba_config import import_vba_config"
 
       - name: 运行单元测试
-        run: pytest
+        # coverage 已从默认 addopts 移出（本地跑快 3 倍）；CI 显式开启，
+        # 保证覆盖率仍被度量（无 --cov-fail-under，仅报告）。
+        run: pytest --cov=reqman --cov-report=term-missing

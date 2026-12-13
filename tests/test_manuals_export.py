@@ -374,6 +374,7 @@ class TestSearchRetryStrategy:
         # 现为 3 次尝试：第 2 次原地重搜、第 3 次重载（详见 TestSearchResilience）
         assert "for attempt in range(1, 4)" in src, "搜索打开缺少重试"
         assert "search_document" in src
+        assert "已重试 3 次" in src, "失败信息应说明重试次数与末次耗时"
 
 
 class TestManualChapterValidation:
@@ -1023,10 +1024,6 @@ class TestSearchResilience:
         tool = self._tool()
         assert tool._SEARCH_RETRY_INPLACE == {"搜索无结果", "搜索框未出现"}
 
-    def test_retry_attempts_three(self):
-        src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
-        assert "for attempt in range(1, 4):" in src, "应最多尝试 3 次"
-        assert "已重试 3 次" in src, "失败信息应说明重试次数与末次耗时"
 
     def test_default_concurrency_is_two(self):
         import inspect
@@ -1035,9 +1032,6 @@ class TestSearchResilience:
         default = inspect.signature(tool.export_category).parameters["concurrency"].default
         assert default == 2, f"默认并发应为 2，实际 {default}"
 
-    def test_cli_default_concurrency_is_two(self):
-        src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
-        assert '"--concurrency", type=int, default=2' in src
 
     def test_main_catches_base_exception_and_writes_manifest(self):
         """任何异常（含 SystemExit）都要留下 manifest 供排查。"""

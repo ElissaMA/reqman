@@ -23,22 +23,17 @@ def _detail_js() -> str:
     return (js_dir / "detail.js").read_text(encoding="utf-8")
 
 
-class TestLogsDetailParity:
-    """日志页不重复实现详情渲染：统一委托 ReqManDetail，字段自然不会少。
+class TestSharedRendererShape:
+    """共享渲染器必须含各业务字段。
+
+    日志页/清单页「是否真的委托了共享详情」由 test_detail_unified 的
+    PAGES 参数化断言覆盖（函数清单更全），此处不再重复。
 
     历史缺陷：日志页曾复制三份渲染函数（工卡/工卡组/飞机），清单页改字段时
     日志页不同步，导致点开日志看不到参考手册等信息。
     """
 
-    def test_logs_page_has_no_renderers(self):
-        src = _tpl("logs.html")
-        for fn in ("renderCardPreview", "renderSetPreview", "renderAircraftPreview"):
-            assert fn not in src, f"日志页仍自带 {fn}，会与清单页漂移"
 
-    def test_logs_page_delegates(self):
-        src = _tpl("logs.html")
-        assert "ReqManDetail.open" in src, "日志页未委托共享详情"
-        assert 'id="previewModal"' not in src, "日志页仍自带弹窗"
 
     def test_shared_renderer_has_card_fields(self):
         js = _detail_js()
@@ -68,30 +63,7 @@ class TestNoRowLevelActions:
         assert "data-edit-url" not in src, f"{name} 行内仍有编辑入口"
         assert "data-row-action" not in src, f"{name} 行内仍有删除入口"
 
-    def test_shared_footer_has_actions(self):
-        """四个按钮只在 base.html 的共享弹窗里定义一次。"""
-        base = (TEMPLATES.parent / "base.html").read_text(encoding="utf-8")
-        for btn_id in ("detailDeleteBtn", "detailRestoreBtn",
-                       "detailEditBtn", "detailModal"):
-            assert btn_id in base, f"共享弹窗缺少 {btn_id}"
-        # 各页不再自带详情弹窗，避免重复 ID
-        for name in ("list.html", "sets.html", "cancelled.html", "aircraft.html", "logs.html"):
-            assert 'id="detailModal"' not in _tpl(name), f"{name} 仍自带详情弹窗"
 
-    def test_delete_button_is_leftmost(self):
-        """删除按钮独占左侧，与编辑/关闭之间用弹性间隔撑开（防误点）。"""
-        base = (TEMPLATES.parent / "base.html").read_text(encoding="utf-8")
-        footer = re.search(r'<div class="modal-footer detail-footer">[\s\S]*?</div>', base)
-        assert footer, "未找到 detail-footer"
-        block = footer.group(0)
-        del_at = block.index("detailDeleteBtn")
-        gap_at = block.index("detail-footer-gap")
-        edit_at = block.index("detailEditBtn")
-        assert del_at < gap_at < edit_at, "顺序应为 删除 → 间隔 → 编辑"
-
-    # 删除/编辑/恢复"先关详情再做动作"的校验，统一放在
-    # tests/integration/test_detail_unified.py::TestModalStackingFix
-    # （用完整调用形态断言更严格），此处不重复。
 
 
 class TestSetJumpButton:

@@ -202,10 +202,12 @@ class TestBulkData:
 
     BULK_SIZE = 200
 
-    @pytest.fixture
-    def bulk_store(self, tmp_path):
+    # 类作用域：三个用例都只读，共享一次 200 条造数即可。
+    # 原为函数作用域，setup 每次 ~5s，三次共 15s（占整套测试近 1/3）。
+    @pytest.fixture(scope="class")
+    def bulk_store(self, tmp_path_factory):
         from reqman.models.json_store import JsonStore
-        db_path = str(tmp_path / "bulk_reqman.json")
+        db_path = str(tmp_path_factory.mktemp("bulk") / "bulk_reqman.json")
         store = JsonStore(db_path)
         for i in range(self.BULK_SIZE):
             store.add(task_code=f"BULK-{i:04d}", task_name=f"批量工卡{i}",

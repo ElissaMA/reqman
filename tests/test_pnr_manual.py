@@ -172,10 +172,9 @@ class TestPnrFrontendMeta:
         assert "for _type in (manual_placeholder" in block, block[:300]
 
     def test_pnr_meta_fields(self):
-        """件号必须有占位与提示；已无 pattern 机制。"""
+        """件号的占位文案必须体现件号形态（非章节号）。"""
         from reqman.services import manual_chapter as mc
 
-        assert mc.TYPE_PNR in mc.TYPE_PLACEHOLDER
-        assert mc.TYPE_PNR in mc.TYPE_HINT
-        assert not hasattr(mc, "HTML_PATTERN")
+        # 全类型注册已由 test_manuals_export::test_python_is_the_source 覆盖，
+        # 这里只保留件号特有的占位文案断言。
         assert "NAS1149F0332P" in mc.TYPE_PLACEHOLDER[mc.TYPE_PNR]

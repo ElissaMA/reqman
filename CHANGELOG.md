@@ -6,7 +6,30 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.10.7] - Unreleased
+## [3.10.8] - Unreleased
+
+- perf: **默认 `pytest` 从 130s 降到约 50s**
+  - coverage 从 `addopts` 移出改为按需（它是最大开销：47s → 76s，含覆盖率时整套 130s）；
+    CI 里显式 `pytest --cov=reqman` 保留度量，本地默认不付这个代价
+  - `tests/performance/test_concurrent.py` 的 `bulk_store` 由函数作用域改为**类作用域**：
+    三个只读用例共享一次 200 条造数，setup 由 3×5s 降为 1×5s（省约 10s，原占整套近 1/3）
+- test: 删除 **16 项重复/无独立价值**的用例（覆盖率仍为 85%，确认删掉的是冗余断言）
+  - `test_view_edit_flow`：日志页委托 2 项、底部按钮 2 项 —— 与 `test_detail_unified`
+    的 `PAGES` 参数化（含 logs.html，函数清单更全）及 footer 断言完全重复
+  - `test_pnr_ipc_manual`：`test_type_registered`、`test_no_pattern_mechanism` ——
+    与 `test_manuals_export::test_python_is_the_source`（全类型单一来源）重复
+  - `test_manuals_export`：`test_retry_attempts_three`（与 `test_retries_search_on_transient_failure` 同断言）、
+    `test_cli_default_concurrency_is_two`（与签名默认值断言重复）
+  - `test_reference_copy`：13 → 5，删掉纯文案快照断言（标题/提示文案/字段清单），
+    行为正确性交由 e2e 真实浏览器验证；保留「不会退回追加」「三表都替换」「复选框同步」三条护栏
+  - `test_pnr_manual`：去掉与单一来源测试重复的 3 行断言，只留件号特有占位文案
+- ci: CI 的测试步骤改为 `pytest --cov=reqman --cov-report=term-missing`（原依赖 addopts 里的 coverage）
+- docs: README 新增「测试」章节，按日常回归 / 覆盖率 / e2e / 性能四类给出命令与耗时，
+  并说明 e2e **必须单独进程**：它依赖 Playwright 事件循环，与业务测试的 `asyncio.run()`
+  同进程会抛 `RuntimeError: asyncio.run() cannot be called from a running event loop`
+  （实测混合运行会让 65 项无关测试失败）；该约束同时写入 `tests/e2e/conftest.py` 顶部
+
+## [3.10.7] - 2026-12-13
 
 - test: 修复 5 项长期失败的 e2e 测试（均因测试滞后于 v3.10.1~3.10.5 的 UI 演进，非产品缺陷）：
   - `test_edit_card_popup`、`test_validation_toasts`：列表行内联编辑按钮已于 v3.10.1 移除，改为「行点击 → 查看弹窗 → 编辑」链路
