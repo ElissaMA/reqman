@@ -256,6 +256,11 @@ def get_access_code() -> str:
     )
 
 
+# 这些阶段失败时页面仍停在搜索页，可原地重搜（无需整页重载）；
+# 「文档页未就绪」等则必须重载后重来。
+_SEARCH_RETRY_INPLACE = {"搜索无结果", "搜索框未出现"}
+
+
 def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
                 index: int, force: bool) -> dict:
     """导出一份手册（含其 EB/MT 附件），返回结果记录。
@@ -305,27 +310,38 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
             record.update(size=size, status="ok")
             return record
 
-        for attempt in range(2):
+        # 三次尝试。并发下页面会间歇性卡顿，且多数卡在「结果没渲染」：
+        #   第 2 次：搜索阶段的失败直接原地重搜（省掉整页重载与 SPA 重新引导）
+        #   第 3 次：整页重载后再搜
+        # 单份最坏约 45s（3 x 15s），优于原先 2 x 30s 的 60s。
+        last_exc: Exception | None = None
+        last_stage = ""
+        last_took = 0.0
+        for attempt in range(1, 4):
+            t_try = time.monotonic()
             try:
-                doc_item = search_document(page, base_url, keyword, manual_type,
-                                           chapter, wc=wc)
-                if wait_task_ready(page, 45000):
-                    last_exc = None
-                    break
-                last_exc = RuntimeError("文档页未就绪")
+                doc_item = search_document(
+                    page, base_url, keyword, manual_type, chapter, wc=wc,
+                    reload=(attempt != 2 or last_stage not in _SEARCH_RETRY_INPLACE),
+                )
+                if not wait_task_ready(page, 15000):
+                    raise RuntimeError("文档页未就绪")
+                last_exc = None
+                break
             except Exception as exc:  # noqa: BLE001 - 瞬时失败，重试
                 last_exc = exc
-            if attempt == 0:
-                # 失败后页面可能已进入坏状态，原地重试无效；
-                # 回到「选机后的搜索页」重来（参考实现 doTask 的做法）。
-                try:
-                    page.goto(search_page_url(base_url, wc),
-                              wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-                    page.wait_for_timeout(1500)
-                except Exception:  # noqa: BLE001 - 下次 search_document 会再导航
-                    page.wait_for_timeout(1500)
+                last_stage = getattr(exc, "stage", "")
+                last_took = time.monotonic() - t_try
+                print(f"   [重试] 第 {attempt}/3 次失败（{last_stage or '未就绪'} "
+                      f"{last_took:.1f}s）：{str(exc)[:70]}", flush=True)
+            if attempt < 3:
+                # 第 3 次调用 search_document 时 reload=True 会自行整页重载，
+                # 这里只需退避，避免连续冲击同一页面。
+                page.wait_for_timeout(1500 if attempt == 2 else 500)
         if last_exc is not None:
-            raise last_exc
+            raise RuntimeError(
+                f"{last_stage or '导出失败'}（已重试 3 次，末次 {last_took:.1f}s）："
+                f"{last_exc}") from None
         print_document_pdf(page, pdf_path)
         size = pdf_path.stat().st_size if pdf_path.exists() else 0
         if size <= 0:
@@ -478,7 +494,7 @@ def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_bas
 
 
 def export_category(worklist: dict, out_dir: Path, headed: bool = False,
-                    airnav_base: str = "", concurrency: int = 3,
+                    airnav_base: str = "", concurrency: int = 2,
                     force: bool = False) -> tuple[list[dict], list[str], float]:
     """按章节号并发导出参考手册，返回 (结果记录, 致命错误, 总耗时)。
 
@@ -594,8 +610,8 @@ def main() -> int:
     parser.add_argument("--out", default="", help="输出根目录（默认桌面）")
     parser.add_argument("--airnav-base", default="",
                         help="AirNavX 站点根地址（默认用服务器下发值，仅手工调试时才需指定）")
-    parser.add_argument("--concurrency", type=int, default=3,
-                        help="并发数（默认 3；机器或网络较弱可设 1-2）")
+    parser.add_argument("--concurrency", type=int, default=2,
+                        help="并发数（默认 2；机器性能好可设 3，弱则设 1）")
     parser.add_argument("--force", action="store_true",
                         help="强制重下已存在的 PDF（默认跳过，实现断点续传）")
     parser.add_argument("--headed", action="store_true", help="有头调试")
@@ -635,7 +651,9 @@ def main() -> int:
         results, _fatal, elapsed = export_category(
             worklist, out_dir, headed=args.headed, airnav_base=airnav_base,
             concurrency=args.concurrency, force=args.force)
-    except Exception as exc:  # noqa: BLE001 - 兜底：至少留下 manifest 供排查
+    except BaseException as exc:  # noqa: BLE001 - 含 SystemExit/KeyboardInterrupt，
+        # 兜底目标是「无论如何都留下 manifest 供排查」，故捕获 BaseException
+        
         print(f"\n>> 导出中断：{str(exc)[:200]}")
         _write_reports(out_dir, [])
         print(f">> 已写入空 manifest 供排查：{out_dir}")

@@ -371,7 +371,8 @@ class TestSearchRetryStrategy:
         import main as tool
 
         src = inspect.getsource(tool._export_one)
-        assert "for attempt in range(2)" in src, "搜索打开缺少重试"
+        # 现为 3 次尝试：第 2 次原地重搜、第 3 次重载（详见 TestSearchResilience）
+        assert "for attempt in range(1, 4)" in src, "搜索打开缺少重试"
         assert "search_document" in src
 
 
@@ -857,3 +858,189 @@ class TestNoFixedSleepInHotPath:
 
         body = inspect.getsource(tool._worker)
         assert 'page.goto(search_page_url' not in body or                "回到搜索页" not in body, "worker 尾部不应重复导航"
+
+
+class TestSearchResilience:
+    """搜索阶段化与重试（2026-12 并发偶发失败修复）。
+
+    背景：并发导出时页面会间歇性卡顿，原先等待固定 30s 且失败只做「整页重载」，
+    单份最坏 60s 才判失败；且所有失败都报同一句「搜索无结果」，无法定位卡在哪一步。
+    """
+
+    @staticmethod
+    def _browser():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import browser as mod
+
+        return mod
+
+    @staticmethod
+    def _tool():
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools" / "airnav_pdf"))
+        import main as mod
+
+        return mod
+
+    def test_stage_error_carries_stage(self):
+        b = self._browser()
+        err = b.SearchStageError("搜索无结果", "TASK 1-2-3")
+        assert err.stage == "搜索无结果"
+        assert "搜索无结果" in str(err)
+        assert isinstance(err, RuntimeError), "应可用 except Exception 兜住"
+
+    def test_search_timeout_default_is_15s(self):
+        import inspect
+
+        b = self._browser()
+        sig = inspect.signature(b.search_document)
+        assert sig.parameters["timeout_ms"].default == 15000
+        assert sig.parameters["reload"].default is True
+
+    def test_login_lost_raises_runtime_error_not_systemexit(self):
+        """登录态丢失必须是普通异常。
+
+        原先抛 SystemExit，而它不是 Exception 子类，会绕过 _export_one /
+        _worker / export_category / main 的全部兜底，导致该线程剩余任务
+        从 manifest 里静默消失。
+        """
+        b = self._browser()
+
+        class FakePage:
+            def evaluate(self, js):
+                return {"modal": True, "task": False, "btn": False}
+
+            def wait_for_timeout(self, ms):
+                pass
+
+        with pytest.raises(RuntimeError) as exc:
+            b.wait_task_ready(FakePage(), 1000)
+        assert not isinstance(exc.value, SystemExit)
+
+    def test_box_missing_reports_stage(self):
+        b = self._browser()
+
+        class Box:
+            def wait_for(self, **kwargs):
+                raise RuntimeError("timeout")
+
+        class Role:
+            @property
+            def first(self):
+                return Box()
+
+        class FakePage:
+            def goto(self, *a, **k):
+                pass
+
+            def get_by_role(self, *a, **k):
+                return Role()
+
+        with pytest.raises(b.SearchStageError) as exc:
+            b.search_document(FakePage(), "http://x", "kw", "AMM", "ch-1")
+        assert exc.value.stage == "搜索框未出现"
+
+    def test_no_result_reports_stage(self):
+        b = self._browser()
+
+        class Box:
+            def wait_for(self, **kwargs):
+                pass
+
+            def click(self):
+                pass
+
+            def fill(self, value):
+                pass
+
+        class Button:
+            @property
+            def first(self):
+                return self
+
+            def click(self):
+                pass
+
+        class Role:
+            def __init__(self, kind):
+                self.kind = kind
+
+            @property
+            def first(self):
+                return Box() if self.kind == "textbox" else Button()
+
+        class Cards:
+            @property
+            def first(self):
+                return self
+
+            def wait_for(self, **kwargs):
+                raise RuntimeError("timeout")
+
+        class FakePage:
+            def goto(self, *a, **k):
+                pass
+
+            def get_by_role(self, role, **kwargs):
+                return Role(role)
+
+            def locator(self, selector):
+                return Cards()
+
+        with pytest.raises(b.SearchStageError) as exc:
+            b.search_document(FakePage(), "http://x", "kw", "AMM", "ch-1")
+        assert exc.value.stage == "搜索无结果"
+
+    def test_reload_false_does_not_navigate(self):
+        """原地重搜不应重新 goto（省掉整页重载与 SPA 重新引导）。"""
+        b = self._browser()
+        nav = []
+
+        class Box:
+            def wait_for(self, **kwargs):
+                raise RuntimeError("timeout")
+
+        class Role:
+            @property
+            def first(self):
+                return Box()
+
+        class FakePage:
+            def goto(self, *a, **k):
+                nav.append(a)
+
+            def get_by_role(self, *a, **k):
+                return Role()
+
+        with pytest.raises(b.SearchStageError):
+            b.search_document(FakePage(), "http://x", "kw", "AMM", "ch-1", reload=False)
+        assert nav == [], "reload=False 时不应导航"
+
+    def test_inplace_retry_stages(self):
+        tool = self._tool()
+        assert tool._SEARCH_RETRY_INPLACE == {"搜索无结果", "搜索框未出现"}
+
+    def test_retry_attempts_three(self):
+        src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
+        assert "for attempt in range(1, 4):" in src, "应最多尝试 3 次"
+        assert "已重试 3 次" in src, "失败信息应说明重试次数与末次耗时"
+
+    def test_default_concurrency_is_two(self):
+        import inspect
+
+        tool = self._tool()
+        default = inspect.signature(tool.export_category).parameters["concurrency"].default
+        assert default == 2, f"默认并发应为 2，实际 {default}"
+
+    def test_cli_default_concurrency_is_two(self):
+        src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
+        assert '"--concurrency", type=int, default=2' in src
+
+    def test_main_catches_base_exception_and_writes_manifest(self):
+        """任何异常（含 SystemExit）都要留下 manifest 供排查。"""
+        src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
+        assert "except BaseException as exc" in src
+        assert "_write_reports(out_dir, [])" in src

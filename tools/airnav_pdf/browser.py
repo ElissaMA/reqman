@@ -52,7 +52,10 @@ def wait_task_ready(page, timeout_ms: int = 30000) -> bool:
     while time.monotonic() < deadline:
         state = page.evaluate(READY_JS)
         if state["modal"]:
-            raise SystemExit("登录态丢失（Access code 弹窗出现），请重新运行")
+            # 必须用普通异常：SystemExit 不是 Exception 子类，会绕过
+            # _export_one / _worker / export_category / main 的全部兜底，
+            # 导致该线程剩余任务从 manifest 里静默消失。
+            raise RuntimeError("登录态丢失（Access code 弹窗出现），请重新运行")
         if state["task"] and state["btn"]:
             return True
         page.wait_for_timeout(500)
@@ -237,21 +240,45 @@ def current_wc(page) -> str:
     return (parse_qs(urlsplit(page.url).query).get("wc") or [""])[0]
 
 
+class SearchStageError(RuntimeError):
+    """搜索/打开文档的某一阶段失败。
+
+    stage 供上层判断「该原地重搜还是该整页重载」，也用于把阶段写进错误信息
+    （此前所有失败都只报「搜索无结果」，无法区分是搜索框没出现、结果没渲染，
+    还是文档没就绪，排查成本很高）。
+    """
+
+    def __init__(self, stage: str, message: str):
+        super().__init__(f"{stage}：{message}")
+        self.stage = stage
+
+
 def search_document(page, base_url: str, keyword: str, manual_type: str,
-                    chapter: str, wc: str = "", timeout_ms: int = 30000) -> str:
+                    chapter: str, wc: str = "", timeout_ms: int = 15000,
+                    reload: bool = True) -> str:
     """按章节号搜索并打开目标文档，返回文档 itemId（供附件地址使用）。
 
-    校验同时要求「类型标识」与「完整章节号」出现，避免像早期版本那样
-    匹配不到就静默取第一条（可能导错文档）。
+    分三阶段，各自抛 SearchStageError（带阶段名）：
+        搜索页加载 / 搜索框未出现 / 搜索无结果 / 文档未就绪
 
-    打开方式采用**同页点击卡片**（参考实现的做法），而不是自行拼 document URL：
-    实测拼 URL 会丢掉 wc 里的 tailNumber，导致 PDF 页脚机号为空。
+    超时 30s -> 15s：实测正常搜索 1-2s，卡住时快速失败并重试，比干等 30s
+    更快恢复（并发下页面会间歇性卡顿，干等只会把单份耗时拖到 60s）。
+
+    reload=False 时沿用当前页面（不重新 goto）：失败在「结果没渲染」时用它
+    原地重搜，省掉整页重载与 SPA 重新引导。
     """
-    page.goto(search_page_url(base_url, wc),
-              wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-    # 不用固定 sleep：直接等搜索框可见，定位器会持续轮询，出现即返回。
+    if reload:
+        try:
+            page.goto(search_page_url(base_url, wc),
+                      wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+        except Exception as exc:
+            raise SearchStageError("搜索页加载失败", str(exc)[:120]) from exc
+
     box = page.get_by_role("textbox", name=SEARCH_BOX_NAME).first
-    box.wait_for(state="visible", timeout=timeout_ms)
+    try:
+        box.wait_for(state="visible", timeout=timeout_ms)
+    except Exception as exc:
+        raise SearchStageError("搜索框未出现", "搜索页未就绪") from exc
     box.click()
     box.fill(keyword)
     page.get_by_role("button", name="Search", exact=True).first.click()
@@ -260,9 +287,7 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
     try:
         cards.first.wait_for(state="visible", timeout=timeout_ms)
     except Exception as exc:
-        raise RuntimeError(
-            f"搜索无结果（该手册在 AirNavX 中未收录或未建索引）：{keyword}"
-        ) from exc
+        raise SearchStageError("搜索无结果", keyword) from exc
 
     # 选目标卡片：AMM/IPC 取首条并强校验；件号跳过滤 PNR，取首个 IPC-MF/IF。
     target = None
@@ -274,19 +299,21 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
         marker = _TYPE_MARKER.get(manual_type, "")
         want = chapter.replace(" ", "").upper()
         if (marker and marker not in upper) or want not in upper.replace(" ", ""):
-            raise RuntimeError(f"首条结果与章节号不匹配（{chapter}）：{first_text[:90]}")
+            raise SearchStageError(
+                "首条结果不匹配", f"{chapter} -> {first_text[:80]}")
         target = cards.first
 
     # 点卡片打开文档（同页，保持 wc/tailNumber），不再自行拼 document URL。
     # 卡片 id 即文档 itemId，返回给调用方拼附件地址。
     doc_item = (target.get_attribute("id") or "").strip()
     if not doc_item:
-        raise RuntimeError("搜索结果卡片缺少文档标识（id），无法定位附件")
+        raise SearchStageError("结果卡片缺少文档标识", chapter)
     target.click()
     # 同页点击是 Angular 内部切换：实测 URL 与标题都不变（仍是 Search : ...），
     # 唯一可靠的判据是 READY_JS 的「正文 + Print 按钮」同时就绪（约 0.4s）。
     # 曾误用「标题变化」判断，导致每份手册空等满 20s 超时。
-    wait_task_ready(page, 15000)
+    if not wait_task_ready(page, timeout_ms):
+        raise SearchStageError("文档页未就绪", chapter)
     return doc_item
 
 
