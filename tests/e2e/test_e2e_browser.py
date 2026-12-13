@@ -6,7 +6,6 @@
 运行：
     venv\\Scripts\\python.exe -m pytest tests/e2e -m e2e -v
 """
-import json
 import re
 import uuid
 
@@ -58,12 +57,18 @@ def test_pages_render(page, server_base):
 def test_edit_card_popup(page, server_base):
     """弹窗编辑工卡 → 保存 → toast"保存成功" → 弹窗关闭。"""
     page.goto(server_base + "/card/list")
-    page.wait_for_selector("#cardTable tbody tr")
-    first = page.locator("#cardTable tbody tr").first
+    page.wait_for_selector("#cardTable tbody tr.card-row")
+    first = page.locator("#cardTable tbody tr.card-row").first
     code = first.locator("td").first.inner_text().strip()
 
+    # v3.10.1 起列表行不再有内联编辑按钮：行点击打开查看弹窗，
+    # 再由弹窗底部「编辑」打开编辑页。编辑按钮在详情加载完成后才显示，
+    # 因此"等它可见"本身就是数据就绪的信号。
+    first.click()
+    page.wait_for_selector("#detailModal.show")
+    page.locator("#detailEditBtn").wait_for(state="visible", timeout=15000)
     with page.expect_popup() as pi:
-        first.locator("button[onclick*='openEditor']").first.click()
+        page.click("#detailEditBtn")
     popup = pi.value
     popup.wait_for_load_state("load")
     popup.wait_for_selector("input[name=task_code]")
@@ -115,9 +120,12 @@ def test_validation_toasts(page, server_base):
     """空专业/半空行/未勾选确认 → 对应toast提示。"""
     # 场景1：空专业 → toast "专业不能为空"
     page.goto(server_base + "/card/list")
-    page.wait_for_selector("#cardTable tbody tr")
+    page.wait_for_selector("#cardTable tbody tr.card-row")
+    page.locator("#cardTable tbody tr.card-row").first.click()
+    page.wait_for_selector("#detailModal.show")
+    page.locator("#detailEditBtn").wait_for(state="visible", timeout=15000)
     with page.expect_popup() as pi:
-        page.locator("#cardTable tbody tr").first.locator("button[onclick*='openEditor']").first.click()
+        page.click("#detailEditBtn")
     popup1 = pi.value
     popup1.wait_for_load_state("load")
     popup1.wait_for_selector("select[name=category]")
@@ -127,6 +135,9 @@ def test_validation_toasts(page, server_base):
     t1 = popup1.locator("#toastContainer .toast").last.inner_text()
     assert "专业不能为空" in t1, f"空专业toast不符: {t1!r}"
     popup1.close()
+    # 详情弹窗还开在列表页上，其遮罩会挡住后续的「新增工卡」按钮
+    page.locator("#detailModal [data-bs-dismiss='modal']").first.click()
+    page.wait_for_selector("#detailModal.show", state="detached")
 
     # 场景2：半空行（名称空但有件号）→ toast "缺少名称"
     # 注：新规格删除"仅填写名称"拦截（名称是必需字段，其他可选），故本场景改为验证"缺少名称"方向
@@ -193,23 +204,40 @@ def test_set_confirm_checkboxes_are_reversible(page, server_base):
 
 # ---------- 6. cardId 编辑URL ----------
 def test_card_id_correct(page, server_base):
-    """编辑页 cardId 正确：URL=/card/<id>/edit 与内嵌 cards 数组id一致。"""
+    """列表行 data-id 与详情/编辑地址一致（v3.10.2 起不再内嵌 var cards）。
+
+    原实现断言内嵌 cards 数组与 openEditor 的 URL id 一致；两者都已被移除
+    （列表改为按 ID 拉详情、编辑入口移入查看弹窗），故改为验证同一条链路：
+    行的 data-id → 打开该行详情 → 编辑弹窗 URL 必须是 /card/<data-id>/edit。
+    """
     page.goto(server_base + "/card/list")
-    page.wait_for_selector("#cardTable tbody tr")
+    page.wait_for_selector("#cardTable tbody tr.card-row")
+    rows = page.locator("#cardTable tbody tr.card-row")
+    assert rows.count() > 0, "列表无数据行"
 
-    html = page.content()
-    m = re.search(r"var cards\s*=\s*(\[.*?\])\s*;", html, re.DOTALL)
-    assert m, "未找到 var cards 数组"
-    cards = json.loads(m.group(1))
-    assert len(cards) > 0, "cards数组为空"
-    ids = [str(c["id"]) for c in cards]
+    for i in range(min(2, rows.count())):
+        row = page.locator("#cardTable tbody tr.card-row").nth(i)
+        card_id = row.get_attribute("data-id")
+        code = row.locator("td").first.inner_text().strip()
+        assert card_id and card_id.isdigit(), f"第{i}行 data-id 异常: {card_id!r}"
 
-    rows = page.locator("#cardTable tbody tr")
-    for i in range(min(3, len(ids))):
-        onclick = rows.nth(i).locator("button[onclick*='openEditor']").first.get_attribute("onclick")
-        mm = re.search(r"ListUI\.openEditor\('/card/(\d+)/edit'\)", onclick)
-        assert mm is not None, f"第{i}行编辑URL格式异常: {onclick!r}"
-        assert mm.group(1) == ids[i], f"第{i}行编辑URL id={mm.group(1)} 与cards数组 id={ids[i]} 不一致"
+        row.click()
+        page.wait_for_selector("#detailModal.show")
+        page.locator("#detailEditBtn").wait_for(state="visible", timeout=15000)
+        # 详情已加载到该行对应的记录（弹窗内出现工卡号）
+        assert code in page.locator("#detailModal").inner_text(), \
+            f"第{i}行详情与工卡号不符: {code!r}"
+
+        with page.expect_popup() as pi:
+            page.click("#detailEditBtn")
+        popup = pi.value
+        popup.wait_for_load_state("load")
+        assert popup.url.endswith(f"/card/{card_id}/edit"), \
+            f"第{i}行编辑URL应为 /card/{card_id}/edit，实际 {popup.url!r}"
+        popup.close()
+
+        page.locator("#detailModal [data-bs-dismiss='modal']").first.click()
+        page.wait_for_selector("#detailModal.show", state="detached")
 
 
 # ---------- 6. 上传无文件 ----------
@@ -293,7 +321,8 @@ def test_header_amro_login_trio(page, server_base, e2e_shots):
     page.goto(server_base + "/card/list")
     page.wait_for_selector("#amroStatus")
     page.wait_for_selector("#amroQuickLogin")
-    assert "下载登录配置包" in page.locator("a[href='/inventory/setup-package']").inner_text()
+    # v3.10.x 起改为「配置工具包」，路径也从 /inventory/ 迁到 /toolkit/
+    assert "配置工具包" in page.locator("a[href='/toolkit/setup-package']").inner_text()
 
     # 点击徽章立即检查 → 徽章渲染为 ✅/❌ 两态之一（隔离DB无cookie → ❌）
     page.click("#amroStatus")
@@ -565,7 +594,7 @@ def test_side_nav_layout(page, server_base, e2e_shots):
     # 顶部右侧登录框三件套 + 登录状态提示条内联进顶栏（与按钮同一行，sticky 置顶）
     page.wait_for_selector(".top-bar #amroStatus")
     page.wait_for_selector(".top-bar #amroQuickLogin")
-    page.wait_for_selector(".top-bar a[href='/inventory/setup-package']")
+    page.wait_for_selector(".top-bar a[href='/toolkit/setup-package']")
     assert page.locator(".top-bar #amroAlert").count() == 1
     page.screenshot(path=str(e2e_shots / "e2e_s1_side_nav.png"))
 
