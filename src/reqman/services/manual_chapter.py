@@ -5,15 +5,21 @@
     改为存「文档类型 + 章节号 + 中文标题」，检索时按章节号在 AirNavX
     搜索页定位文档，按类型强校验首条结果。
 
-    - AMM（维护手册任务）：TASK NN-NN-NN-NNN-NNN-X
+    - AMM（维护手册任务）：TASK NN-NN-NN-NNN-NNN-X，末段可为 A / A01 / B …
     - IPC（图解零件目录）：FIG. NN-NN-NN-NN[A]
+
+校验策略（2026-12 放宽）：
+    四类统一只做**基本校验**（非空、长度、无控制字符、至少含字母或数字），
+    不再校验具体格式。原先 AMM 要求末段单个字母，而真实编号存在
+    `27-50-00-866-008-A01` 这类「字母+序号」后缀——过度校验把合法编号挡在门外，
+    且实测该编号在 AirNavX 中可正常搜索与导出，说明问题只在校验层。
 
 实测依据：
     - 搜索完整章节号时首条即目标文档（12 条样本命中 11，唯一例外是
       Excel 里 "FIG ." 含空格导致关键词不匹配，归一化后即可）。
     - 截断章节号（如只搜 32-42-27）会命中 AWM/TEM 等无关文档，
-      因此必须用完整章节号。
-    - 带不带 TASK/FIG 前缀不改变搜索结果，但前缀决定校验标准。
+      因此应录入完整章节号（校验放宽后不再强制，由导出时首条匹配兜底）。
+    - 带不带 TASK/FIG 前缀不改变搜索结果；前缀仍用于搜索关键词与自动识别。
 """
 from __future__ import annotations
 
@@ -38,19 +44,16 @@ TYPE_PLACEHOLDER = {
     TYPE_PNR: "例如 NAS1149F0332P",
     TYPE_PNR_IPC: "例如 245512-5",
 }
-# HTML pattern 属性用的正则（去掉 Python 的锚点写法，浏览器自带整串匹配）
-# 与 _AMM_RE / _IPC_RE 必须同步，否则前端放行而后端拒绝。
-# PNR 无格式约束，故不设 pattern。
-HTML_PATTERN = {
-    TYPE_AMM: r"\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Za-z]",
-    TYPE_IPC: r"\d{2}-\d{2}-\d{2}-\d{2}[A-Za-z]?",
-}
-# 前端提示文案
+# 说明：不再有 HTML_PATTERN。
+# 历史坑：曾按类型生成前端 pattern 属性，无 pattern 的类型会渲染成 pattern=""，
+# 而浏览器把空 pattern 视为「只允许空串」——件号/互换性行因此永远校验失败、
+# 整张表单无法提交（表现为"切到 AMM 再切回来才能保存"）。现已彻底移除该机制。
+# 前端提示文案（仅基本校验，不做严格格式限制）
 TYPE_HINT = {
-    TYPE_AMM: "格式：NN-NN-NN-NNN-NNN-X，如 71-13-00-010-010-A",
-    TYPE_IPC: "格式：NN-NN-NN-NN[A]，如 24-21-51-81B",
-    TYPE_PNR: "件号无固定格式，如 NAS1149F0332P；导出首个 IPC-MF/IF 页面",
-    TYPE_PNR_IPC: "件号无固定格式，如 245512-5；导出该件号的互换性（PNR-IPC）页面",
+    TYPE_AMM: "如 71-13-00-010-010-A 或 27-50-00-866-008-A01；仅做基本校验",
+    TYPE_IPC: "如 24-21-51-81B；仅做基本校验",
+    TYPE_PNR: "件号无格式要求，如 NAS1149F0332P；导出首个 IPC-MF/IF 页面",
+    TYPE_PNR_IPC: "件号无格式要求，如 245512-5；导出该件号的互换性（PNR-IPC）页面",
 }
 
 # 类型显示名（下拉选项与只读展示共用，避免「下拉写件号、详情写 PNR」的不一致）
@@ -61,10 +64,10 @@ TYPE_LABEL = {
     TYPE_PNR_IPC: "互换性",
 }
 
-# AMM：NN-NN-NN-NNN-NNN-X
-_AMM_RE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Z]$")
-# IPC：NN-NN-NN-NN[A]（末段字母可选）
-_IPC_RE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{2}[A-Z]?$")
+# 以下正则**仅用于 detect_type 的粘贴自动识别**，不参与校验。
+# 末段允许字母+数字（如 A01），覆盖 AirNavX 真实编号形态。
+_AMM_SHAPE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{3}-\d{3}-[A-Z0-9]+$")
+_IPC_SHAPE = re.compile(r"^\d{2}-\d{2}-\d{2}-\d{2}[A-Z0-9]*$")
 
 def normalize_chapter(raw: str, manual_type: str = "") -> str:
     """把用户输入归一化为可搜索的编号。
@@ -86,47 +89,47 @@ def normalize_chapter(raw: str, manual_type: str = "") -> str:
     if manual_type in (TYPE_PNR, TYPE_PNR_IPC):
         return text
     text = text.upper()
+    # 零宽字符常由网页/Excel 带入，肉眼不可见却会导致搜索与匹配失败
+    text = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", text)
+    # 全角/长横线统一成半角连字符（中文输入法常见）
+    text = text.replace("\uff0d", "-").replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
     # 去掉前缀（TASK / FIG / FIG. / FIG .）
     text = re.sub(r"^\s*(TASK|FIG)\s*\.?\s*", "", text)
     # 移除所有空白（应对 "FIG . 72-31-12-80"、"71 - 13 - 00" 等）
     text = re.sub(r"\s+", "", text)
-    # 去掉可能残留的前后标点
+    # 去掉可能残留的前后标点（含全角）
     text = text.strip(".,;:、，。；：")
     return text
 
 
-def validate_chapter(chapter: str, manual_type: str) -> tuple[bool, str]:
-    """校验编号是否符合该类型的规则。返回 (是否合法, 错误说明)。
+# 基本校验的通用边界：只挡住明显无效的输入，不限定具体格式。
+_MIN_LEN = 3
+_MAX_LEN = 50
 
-    AMM / IPC 校验严格格式；PNR 只做基础校验（非空、长度、无控制字符），
-    因为件号体系繁杂（NAS1149F0332P / MS21042-3 / 856A2664G01-FZC）。
+
+def validate_chapter(chapter: str, manual_type: str) -> tuple[bool, str]:
+    """四类统一的基本校验。返回 (是否合法, 错误说明)。
+
+    只校验：非空、长度在 3-50、无控制字符、至少含一个字母或数字。
+    **不校验具体格式** —— 真实编号形态繁多（AMM 末段可为 A / A01 / B …，
+    件号如 NAS1149F0332P / MS21042-3 / 856A2664G01-FZC），
+    过度校验只会把合法编号挡在门外；是否对应正确文档由导出时
+    「首条结果匹配」兜底。
     """
     if manual_type not in MANUAL_TYPES:
         return False, f"未知手册类型：{manual_type}"
-    is_part_number = manual_type in (TYPE_PNR, TYPE_PNR_IPC)
+    noun = "件号" if manual_type in (TYPE_PNR, TYPE_PNR_IPC) else "章节号"
     if not chapter:
-        return (False, "件号不能为空" if is_part_number else "章节号不能为空")
-    if is_part_number:
-        if len(chapter) < 3:
-            return False, f"件号过短（至少 3 个字符），当前为 {chapter}"
-        if len(chapter) > 50:
-            return False, f"件号过长（最多 50 个字符），当前 {len(chapter)} 个字符"
-        if any(ord(ch) < 32 for ch in chapter):
-            return False, "件号不能包含控制字符"
-        return True, ""
-    if manual_type == TYPE_AMM:
-        if _AMM_RE.match(chapter):
-            return True, ""
-        return False, (
-            f"AMM 章节号格式应为 NN-NN-NN-NNN-NNN-X（如 71-13-00-010-010-A），"
-            f"当前为 {chapter}"
-        )
-    if _IPC_RE.match(chapter):
-        return True, ""
-    return False, (
-        f"IPC 图号格式应为 NN-NN-NN-NN 或 NN-NN-NN-NN+A（如 24-21-51-81B），"
-        f"当前为 {chapter}"
-    )
+        return False, f"{noun}不能为空"
+    if len(chapter) < _MIN_LEN:
+        return False, f"{noun}过短（至少 {_MIN_LEN} 个字符），当前为 {chapter}"
+    if len(chapter) > _MAX_LEN:
+        return False, f"{noun}过长（最多 {_MAX_LEN} 个字符），当前 {len(chapter)} 个字符"
+    if any(ord(ch) < 32 for ch in chapter):
+        return False, f"{noun}不能包含控制字符"
+    if not any(ch.isalnum() for ch in chapter):
+        return False, f"{noun}至少应包含一个字母或数字"
+    return True, ""
 
 
 def detect_type(raw: str) -> str:
@@ -143,9 +146,9 @@ def detect_type(raw: str) -> str:
     if re.match(r"^\s*FIG\b", text):
         return TYPE_IPC
     chapter = normalize_chapter(text)
-    if _AMM_RE.match(chapter):
+    if _AMM_SHAPE.match(chapter):
         return TYPE_AMM
-    if _IPC_RE.match(chapter):
+    if _IPC_SHAPE.match(chapter):
         return TYPE_IPC
     return ""
 

@@ -668,7 +668,7 @@
 
 /**
  * 参考手册类型切换：同步章节号输入框的 pattern / placeholder / title。
- * 后端在 helpers.py 注入 manual_pattern / manual_placeholder / manual_hint，
+ * 后端注入 manual_placeholder / manual_hint / manual_labels，
  * 这里从当前输入框已有的属性无法反推另一种类型，故由模板渲染时内联一份映射。
  */
 // 元数据唯一来源：services/manual_chapter.py，由 base.html 序列化到该全局变量。
@@ -694,17 +694,14 @@ window.reqmanManualOptions = function () {
     }).join('');
 };
 
-window.reqmanSyncManualPattern = function (selectEl) {
+// 切换手册类型时更新该行输入框的提示（不再同步 pattern：严格格式校验已取消）
+window.reqmanSyncManualMeta = function (selectEl) {
     var row = selectEl && selectEl.closest('tr');
     if (!row) return;
     var input = row.querySelector('input[name="manual_chapter[]"]');
     if (!input) return;
     var type = (selectEl.value || 'AMM').toUpperCase();
-    var all = reqmanManualMeta();
-    // 不得回退到 AMM：件号(PNR) 无格式约束，套用 AMM 正则会把合法件号拦下
-    var meta = all[type] || {};
-    if (meta.pattern) input.setAttribute('pattern', meta.pattern);
-    else input.removeAttribute('pattern');
+    var meta = reqmanManualMeta()[type] || {};
     if (meta.placeholder) input.setAttribute('placeholder', meta.placeholder);
     if (meta.hint) input.setAttribute('title', meta.hint);
     // 切换后旧值可能不符新格式，即时提示而非静默

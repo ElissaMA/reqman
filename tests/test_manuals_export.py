@@ -406,14 +406,28 @@ class TestManualChapterValidation:
         assert m.detect_type("24-21-51-81B") == "IPC"
         assert m.detect_type("乱码") == ""
 
-    def test_validate_rejects_wrong_format(self):
+    def test_validate_only_basic_rules(self):
+        """四类统一只做基本校验，不再限定具体格式。"""
         m = self._mod()
-        ok, _ = m.validate_chapter("71-13-00-010-010-A", "AMM")
+        # 真实编号形态必须放行（含「字母+序号」后缀，如 A01）
+        for value, kind in (("71-13-00-010-010-A", "AMM"),
+                            ("27-50-00-866-008-A01", "AMM"),
+                            ("24-21-51-81B", "IPC"),
+                            ("NAS1149F0332P", "PNR"),
+                            ("245512-5", "PNR-IPC")):
+            ok, msg = m.validate_chapter(value, kind)
+            assert ok, f"{value} 应通过 {kind}，实际：{msg}"
+
+        # 类型与编号不再强绑定：选错类型也能存（导出时由首条匹配兜底）
+        ok, _ = m.validate_chapter("24-21-51-81B", "AMM")
         assert ok
-        ok, msg = m.validate_chapter("24-21-51-81B", "AMM")
-        assert not ok and "AMM" in msg
-        ok, _ = m.validate_chapter("24-21-51-81B", "IPC")
-        assert ok
+
+        # 基本边界仍要拦住明显无效输入
+        assert not m.validate_chapter("", "AMM")[0]
+        assert not m.validate_chapter("AB", "AMM")[0]
+        assert not m.validate_chapter("X" * 51, "AMM")[0]
+        assert not m.validate_chapter("a\tb", "AMM")[0]
+        assert not m.validate_chapter("---", "AMM")[0]
 
     def test_search_keyword_prefixes(self):
         m = self._mod()
@@ -510,17 +524,37 @@ class TestManualMetaSingleSource:
     def test_python_is_the_source(self):
         from reqman.services import manual_chapter as mc
 
-        # 件号(PNR) 与互换性(PNR-IPC) 无格式约束，故不在 HTML_PATTERN 中；
-        # 但四类都必须有提示与占位（前端切换类型时依赖它们）
+        # 四类都必须有提示与占位（前端切换类型时依赖它们）
         assert set(mc.MANUAL_TYPES) == {"AMM", "IPC", "PNR", "PNR-IPC"}
-        assert set(mc.HTML_PATTERN) == {"AMM", "IPC"}
         assert set(mc.TYPE_HINT) == {"AMM", "IPC", "PNR", "PNR-IPC"}
         assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC", "PNR", "PNR-IPC"}
+        # 前端 pattern 机制已移除：空 pattern 属性会被浏览器当成「只允许空串」，
+        # 曾导致件号/互换性行永远校验失败、整张表单无法提交。
+        assert not hasattr(mc, "HTML_PATTERN")
 
     def test_template_has_no_hardcoded_regex(self):
         """模板不得再硬编码正则字面量。"""
         html = self._read("src/reqman/templates/macros/tables.html")
         assert r"d{2}-" not in html, "模板内出现硬编码章节号正则，应改用传入的元数据"
+
+    def test_manual_row_renders_no_pattern_attribute(self):
+        """回归：件号/互换性行曾渲染 pattern=""，浏览器视为「只允许空串」。
+
+        结果是有这类行的卡片永远无法提交表单（切换类型才恢复，因为 JS 会
+        removeAttribute）。此处直接渲染宏，断言输出里没有任何 pattern 属性。
+        """
+        from jinja2 import Environment, FileSystemLoader
+
+        env = Environment(loader=FileSystemLoader(str(ROOT / "src" / "reqman" / "templates")))
+        tpl = env.from_string(
+            '{% import "macros/tables.html" as t %}'
+            '{{ t.manual_row("PNR", "NAS1149F0332P", "", true, true,'
+            ' {"PNR": "件号"}, {"PNR": "例如 NAS1149F0332P"}, {"PNR": "件号"}) }}'
+            '{{ t.manual_row("AMM", "71-13-00-010-010-A", "", true, true,'
+            ' {"AMM": "AMM"}, {"AMM": "例如 71-13"}, {"AMM": "AMM"}) }}')
+        html = tpl.render()
+        assert "pattern=" not in html, "输入框不应再有 pattern 属性"
+        assert "NAS1149F0332P" in html and "71-13-00-010-010-A" in html
 
     def test_javascript_has_no_hardcoded_regex(self):
         js = self._read("src/reqman/static/js/reqman.js")
@@ -531,7 +565,8 @@ class TestManualMetaSingleSource:
         """base.html 负责把 Python 的元数据序列化给 JS。"""
         html = self._read("src/reqman/templates/base.html")
         assert "__REQMAN_MANUAL_META__" in html
-        assert "manual_pattern" in html
+        assert "manual_placeholder" in html
+        assert "pattern:" not in html, "前端元数据不应再有 pattern 字段"
 
 
 class TestBootstrapResilience:
