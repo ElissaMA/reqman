@@ -83,8 +83,8 @@
             </section>
 
             <section class="form-section reference-section">
-                <div class="form-section-heading"><div><h2>引用工具/航材数据</h2><p class="section-description">按工卡号或名称搜索，将目标工卡的工具和航材追加到当前清单。</p></div><button type="button" class="btn btn-outline-secondary btn-sm" onclick="openCardReference()">引用工具/航材数据</button></div>
-                <div class="small text-muted" id="referenceSourceHint">不会复制工卡基础信息、确认状态或工卡组绑定。</div>
+                <div class="form-section-heading"><div><h2>引用工卡数据</h2><p class="section-description">按工卡号或名称搜索，用目标工卡的工具、航材、参考手册替换当前清单。</p></div><button type="button" class="btn btn-outline-secondary btn-sm" onclick="openCardReference()">引用工卡数据</button></div>
+                <div class="small text-muted" id="referenceSourceHint">仅替换工具/航材/参考手册；工卡信息、专业、提醒、备注等保持不变。</div>
             </section>
 
             <section class="form-section">
@@ -123,7 +123,7 @@
 
 <div class="modal fade" id="referenceModal" tabindex="-1" aria-labelledby="referenceModalTitle" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
-        <div class="modal-header"><h2 class="modal-title fs-5" id="referenceModalTitle">引用工具/航材数据</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
+        <div class="modal-header"><h2 class="modal-title fs-5" id="referenceModalTitle">引用工卡数据</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
         <div class="modal-body"><input type="search" class="form-control form-control-sm mb-3" id="referenceQuery" placeholder="搜索工卡号或工卡名称" autocomplete="off"><div class="list-group" id="referenceResults"><div class="text-muted small p-3">请输入工卡号或工卡名称</div></div></div>
     </div></div>
 </div>
@@ -190,12 +190,64 @@ function openCardReference() {
         resultsId: "referenceResults",
         excludeId: "{{ card.id if card else "" }}",
         onSelect: function(card) {
-            var counts = window.appendReferenceItems(card, addRow);
-            var hint = document.getElementById("referenceSourceHint");
-            if (hint) hint.textContent = "已追加来源：" + card.task_code + "，工具 " + counts.tools + " 项、航材 " + counts.materials + " 项，请检查后保存。";
-            window.safeToast("引用数据已追加，请检查后保存", "success");
+            applyReferenceCard(card);
         }
     });
+}
+
+// 用来源工卡的工具/航材/参考手册**替换**当前三张表；其他数据一律不动
+function applyReferenceCard(card) {
+    var nTool = window.replaceTableRows("toolTable", card.tools,
+        function () { addRow("tool"); }, function (row, item) {
+            fillItemRow(row, item, "tool", "device_name");
+        });
+    var nMat = window.replaceTableRows("matTable", card.materials,
+        function () { addRow("mat"); }, function (row, item) {
+            fillItemRow(row, item, "mat", "material_name");
+        });
+    var nMan = window.replaceTableRows("manualTable", card.manuals,
+        addManualRow, fillManualRow);
+
+    // 复选框必须与表格内容一致，否则保存会报「请添加工具或确认无工具」
+    confirmNoTools.checked = (nTool === 0);
+    confirmNoMats.checked = (nMat === 0);
+    window.syncConfirmedSection(confirmNoTools, "toolSection");
+    window.syncConfirmedSection(confirmNoMats, "matSection");
+
+    var hint = document.getElementById("referenceSourceHint");
+    if (hint) {
+        hint.textContent = "已复制来源 " + card.task_code + "：工具 " + nTool +
+            " 项、航材 " + nMat + " 项、参考手册 " + nMan + " 项；其他数据保持不变。";
+    }
+    window.safeToast("已复制 " + card.task_code + " 的工具 " + nTool + "/航材 " + nMat +
+        "/手册 " + nMan + " 项", "success");
+}
+
+// 工具与航材的行结构一致，只有名称字段不同
+function fillItemRow(row, item, prefix, nameKey) {
+    var name = row.querySelector('input[name="' + prefix + '_name[]"]');
+    var pn = row.querySelector('input[name="' + prefix + '_pn[]"]');
+    var qty = row.querySelector('input[name="' + prefix + '_qty[]"]');
+    var remark = row.querySelector('input[name="' + prefix + '_remark[]"]');
+    var usage = row.querySelector('select[name="' + prefix + '_type[]"]');
+    if (name) name.value = item[nameKey] || "";
+    if (pn) pn.value = item.part_number || "";
+    if (qty) qty.value = item.quantity || "";
+    if (remark) remark.value = item.remark || "";
+    if (usage && item.usage_type) usage.value = item.usage_type;
+}
+
+function fillManualRow(row, item) {
+    var sel = row.querySelector('select[name="manual_type[]"]');
+    var chapter = row.querySelector('input[name="manual_chapter[]"]');
+    var label = row.querySelector('input[name="manual_label[]"]');
+    if (sel) {
+        sel.value = (item.type || "AMM").toUpperCase();
+        if (!sel.value) sel.value = "AMM";   // 未知类型回退，避免空选项
+    }
+    if (chapter) chapter.value = item.chapter || "";
+    if (label) label.value = item.label || "";
+    if (sel && window.reqmanSyncManualMeta) window.reqmanSyncManualMeta(sel);
 }
 
 function addRow(type) {

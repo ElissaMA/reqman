@@ -61,6 +61,15 @@ class TestCardDetail:
         assert resp.status_code == 200
         assert all(row["id"] != 1 for row in resp.get_json()["data"])
 
+    def test_reference_search_reports_three_counts(self, prefilled_client):
+        """结果项需带三类数量，供选择列表展示（manuals_count 为本次新增）。"""
+        payload = prefilled_client.get("/card/reference-search?q=ENG-001").get_json()
+        row = next(r for r in payload["data"] if r["task_code"] == "ENG-001")
+        for key in ("tools_count", "materials_count", "manuals_count"):
+            assert isinstance(row[key], int), f"{key} 缺失或类型错误"
+        detail = prefilled_client.get(f"/card/{row['id']}").get_json()["data"]
+        assert row["manuals_count"] == len(detail.get("manuals") or [])
+
     def test_reference_search_requires_query(self, client):
         resp = client.get("/card/reference-search?q=")
         assert resp.status_code == 400

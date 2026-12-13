@@ -399,24 +399,36 @@ def test_tool_material_search_on_cards_and_sets(page, server_base):
     exercise("/card/sets", "setTable", "fTool", "fMat")
 
 
-# ---------- 14. 工卡/工卡组引用工具航材数据 ----------
-def test_reference_tools_materials_on_all_card_forms(page, server_base):
-    """四种新建/编辑窗口均有引用区域，工卡新建可搜索并追加源卡明细。"""
+# ---------- 14. 工卡/工卡组引用工卡数据（覆盖式） ----------
+def test_reference_copies_three_lists_on_card_forms(page, server_base):
+    """四个入口均有引用区块；工卡新建可搜索并**覆盖**源卡的三份清单。
+
+    历史行为是「追加工具/航材」，会重复且不复制参考手册；
+    现改为覆盖：先清空当前三张表再按来源重建，其他数据保持不变。
+    """
     payload = page.request.get(server_base + "/card/list-json").json()
     source = None
-    for item in payload.get("data", [])[:10]:
+    for item in payload.get("data", [])[:20]:
         detail = page.request.get(server_base + f"/card/{item['id']}").json().get("data") or {}
-        if detail.get("tools") or detail.get("materials"):
+        if detail.get("tools") or detail.get("materials") or detail.get("manuals"):
             source = detail
             break
-    assert source, "隔离数据库没有可引用工具/航材的工卡"
+    assert source, "隔离数据库没有可引用的工卡"
     source_code = source["task_code"]
 
     page.goto(server_base + "/card/new")
     page.wait_for_selector("#cardForm")
+
+    # 先塞入脏行：引用后应被清空替换，而不是叠加
+    page.evaluate("() => { addRow('tool'); addRow('mat'); addManualRow(); }")
+    page.wait_for_timeout(150)
+    assert page.locator("#toolTable tbody tr").count() >= 1
+
     page.click("button[onclick='openCardReference()']")
     page.wait_for_selector("#referenceModal.show")
     assert page.locator("#referenceModal").is_visible()
+    assert "引用工卡数据" in page.locator("#referenceModalTitle").inner_text()
+
     # 工卡号与工卡名称均可搜索
     page.fill("#referenceQuery", source["task_name"][:20])
     page.wait_for_selector("#referenceResults .reference-result")
@@ -424,22 +436,31 @@ def test_reference_tools_materials_on_all_card_forms(page, server_base):
     page.fill("#referenceQuery", source_code)
     page.wait_for_selector("#referenceResults .reference-result")
     page.locator("#referenceResults .reference-result").first.click()
-    page.get_by_role("button", name="确认追加").click()
-    page.wait_for_timeout(200)
+    page.get_by_role("button", name="确认替换").click()
+    page.wait_for_timeout(300)
+
+    # 三张表行数等于来源（证明是替换而非追加），且手册也被复制
     assert page.locator("#toolTable tbody tr").count() == len(source.get("tools", []))
     assert page.locator("#matTable tbody tr").count() == len(source.get("materials", []))
-    assert "引用数据已追加" in page.locator("#toastContainer .toast").last.inner_text()
+    assert page.locator("#manualTable tbody tr").count() == len(source.get("manuals", []))
+    assert "已复制" in page.locator("#toastContainer .toast").last.inner_text()
 
-    # 工卡编辑、工卡组新建、工卡组编辑均位于同一流程位置并提供按钮。
+    # 其他数据不被覆盖：新建页这些本来就为空
+    assert page.locator("#task_name").input_value() == ""
+    assert page.locator("#remark").input_value() == ""
+
+    # 工卡编辑、工卡组新建、工卡组编辑均位于同一流程位置并提供按钮
     page.goto(server_base + f"/card/{source['id']}/edit")
     page.wait_for_selector("#cardForm")
     assert page.locator("button[onclick='openCardReference()']").count() == 1
+
+    # 工卡组列表行不再有行内编辑按钮（v3.10.1 起编辑入口移入查看弹窗），
+    # 直接用行上的 data-id 拼编辑地址。
     page.goto(server_base + "/card/sets")
     page.wait_for_selector("#setTable tbody tr:not(.empty-state-row)")
-    set_onclick = page.locator("#setTable tbody tr:not(.empty-state-row) button[onclick*='/card/sets/']").first.get_attribute("onclick")
-    set_match = re.search(r"/card/sets/(\d+)/edit", set_onclick or "")
-    assert set_match, f"未找到工卡组编辑地址: {set_onclick!r}"
-    page.goto(server_base + f"/card/sets/{set_match.group(1)}/edit")
+    set_id = page.locator("#setTable tbody tr:not(.empty-state-row)").first.get_attribute("data-id")
+    assert set_id, "工卡组行缺少 data-id"
+    page.goto(server_base + f"/card/sets/{set_id}/edit")
     page.wait_for_selector("#setForm")
     assert page.locator("button[onclick='openCardReference()']").count() == 1
 

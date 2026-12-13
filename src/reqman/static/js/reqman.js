@@ -131,7 +131,8 @@
                     escapeHtml(card.id) + '">' +
                     '<strong>' + escapeHtml(card.task_code) + '</strong> ' + escapeHtml(card.task_name) +
                     '<span class="text-muted small ms-2">' + escapeHtml(card.category || '-') +
-                    ' · 工具 ' + card.tools_count + ' · 航材 ' + card.materials_count + '</span></button>';
+                    ' · 工具 ' + card.tools_count + ' · 航材 ' + card.materials_count +
+                    ' · 手册 ' + (card.manuals_count || 0) + '</span></button>';
             }).join('');
             resultsEl.querySelectorAll('.reference-result').forEach(function (button) {
                 button.addEventListener('click', function () {
@@ -143,15 +144,19 @@
                             var card = payload.data;
                             var tools = Array.isArray(card.tools) ? card.tools : [];
                             var materials = Array.isArray(card.materials) ? card.materials : [];
-                            if (!tools.length && !materials.length) {
-                                window.safeToast('该工卡没有可引用的工具/航材数据', 'warning');
+                            var manuals = Array.isArray(card.manuals) ? card.manuals : [];
+                            if (!tools.length && !materials.length && !manuals.length) {
+                                window.safeToast('该工卡没有可复制的工具/航材/参考手册数据', 'warning');
                                 return;
                             }
                             return window.confirmModal({
-                                title: '确认引用工具/航材数据',
-                                body: '将追加 ' + tools.length + ' 项工具、' + materials.length +
-                                    ' 项航材，已有内容保留，可能存在重复，请追加后检查。',
-                                okText: '确认追加'
+                                title: '确认引用工卡数据',
+                                body: '将用「' + escapeHtml(card.task_code) + ' ' + escapeHtml(card.task_name)
+                                    + '」替换当前清单：工具 ' + tools.length + ' 项、航材 ' + materials.length
+                                    + ' 项、参考手册 ' + manuals.length + ' 项。<br>'
+                                    + '<span class="text-danger">当前工具/航材/手册内容会被清空</span>，'
+                                    + '其他数据（工卡信息、专业、提醒、备注等）保持不变。',
+                                okText: '确认替换'
                             }).then(function (ok) {
                                 if (!ok) return;
                                 options.onSelect(card);
@@ -185,31 +190,22 @@
         modal.show();
         modalEl.addEventListener('hidden.bs.modal', function () { queryEl.oninput = null; queryEl.onkeydown = null; }, { once: true });
     };
-    window.appendReferenceItems = function (card, addRowFn) {
-        var addedTools = 0;
-        var addedMaterials = 0;
-        function append(items, type, prefix) {
-            (Array.isArray(items) ? items : []).forEach(function (item) {
-                addRowFn(type);
-                var row = byId(type === 'tool' ? 'toolTable' : 'matTable').querySelector('tbody tr:last-child');
-                if (!row) return;
-                var name = row.querySelector('input[name="' + prefix + '_name[]"]');
-                var pn = row.querySelector('input[name="' + prefix + '_pn[]"]');
-                var qty = row.querySelector('input[name="' + prefix + '_qty[]"]');
-                var remark = row.querySelector('input[name="' + prefix + '_remark[]"]');
-                var usage = row.querySelector('select[name="' + prefix + '_type[]"]');
-                if (name) name.value = item.device_name || item.material_name || '';
-                if (pn) pn.value = item.part_number || '';
-                if (qty) qty.value = item.quantity || '';
-                if (remark) remark.value = item.remark || '';
-                if (usage && item.usage_type) usage.value = item.usage_type;
-                if (type === 'tool') addedTools += 1; else addedMaterials += 1;
-            });
-        }
-        append(card.tools, 'tool', 'tool');
-        append(card.materials, 'mat', 'mat');
-        return { tools: addedTools, materials: addedMaterials };
-    };
+    // 用来源工卡的某份清单**替换**当前表格内容（清空后重建，不追加）。
+// 返回实际写入行数，供调用方同步「无工具/无航材」复选框。
+window.replaceTableRows = function (tableId, items, addRowFn, fillFn) {
+    var table = byId(tableId);
+    if (!table) return 0;
+    var tbody = table.querySelector('tbody');
+    if (!tbody) return 0;
+    tbody.innerHTML = '';
+    var list = Array.isArray(items) ? items : [];
+    list.forEach(function (item) {
+        addRowFn();
+        var row = tbody.querySelector('tr:last-child');
+        if (row) fillFn(row, item);
+    });
+    return list.length;
+};
 
     window.Poller = (function () {
         function reenable(selector) {

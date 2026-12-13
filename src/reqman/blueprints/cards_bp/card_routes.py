@@ -236,7 +236,7 @@ def card_delete(card_id):
 
 @cards_bp.route("/card/reference-search")
 def card_reference_search():
-    """搜索可引用工卡摘要（只返回工卡信息，不返回工具/航材明细）。"""
+    """搜索可引用工卡摘要（返回工卡信息与三类数量，不返回明细）。"""
     query = request.args.get("q", "").strip()
     if not query:
         return api_error("请输入工卡号或工卡名称", "MISSING_QUERY", 400)
@@ -257,6 +257,7 @@ def card_reference_search():
         "task_type": card.get("task_type", ""),
         "tools_count": len(card.get("tools", [])),
         "materials_count": len(card.get("materials", [])),
+        "manuals_count": len(card.get("manuals", [])),
     } for card in cards])
 
 
