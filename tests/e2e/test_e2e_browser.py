@@ -579,6 +579,14 @@ def test_side_nav_layout(page, server_base, e2e_shots):
     page.goto(server_base + "/card/aircraft")
     page.wait_for_selector(".side-nav")
     page.wait_for_selector(".side-brand .brand-en")
+    # 品牌下新增「操作说明」入口（独立按钮样式，不计入 .side-link 菜单）
+    guide_entry = page.locator("#guideEntryLink")
+    guide_entry.wait_for()
+    assert guide_entry.is_visible() and "操作说明" in guide_entry.inner_text()
+    brand_box = page.locator(".side-brand .brand-home").bounding_box()
+    entry_box = guide_entry.bounding_box()
+    assert brand_box and entry_box and entry_box["y"] >= brand_box["y"] + brand_box["height"] - 1, \
+        "操作说明入口应位于品牌标题下方"
     # 八个菜单项 = 数据管理折叠钮 + 4个子页（飞机/工卡/工卡组/作废工卡） + 3个顶级项
     links = page.locator(".side-link")
     assert links.count() == 8, f"侧栏菜单项应为8个，实际{links.count()}"
@@ -611,4 +619,52 @@ def test_side_nav_layout(page, server_base, e2e_shots):
     page.click(".side-toggle")
     page.locator("#navDataMgmt.show .side-link", has_text="飞机信息").wait_for()
 
+    assert not js_errors, f"页面存在JS错误: {js_errors}"
+
+
+# ---------- 16. v3.10.11 内置操作说明页面（/guide） ----------
+def test_guide_page_entry_order_and_layout(page, server_base, e2e_shots):
+    """左上品牌下「操作说明」→ /guide：工具包配置优先、模块顺序、输出为文件夹、锚点可用、窄屏不溢出。"""
+    js_errors = []
+    page.on("pageerror", lambda e: js_errors.append(str(e)))
+
+    page.goto(server_base + "/upload")
+    page.wait_for_selector("#guideEntryLink")
+    entry = page.locator("#guideEntryLink")
+    assert entry.is_visible() and "操作说明" in entry.inner_text()
+    brand_box = page.locator(".side-brand .brand-home").bounding_box()
+    entry_box = entry.bounding_box()
+    assert brand_box and entry_box and entry_box["y"] >= brand_box["y"] + brand_box["height"] - 1
+    entry.click()
+    page.wait_for_url("**/guide")
+    page.wait_for_selector(".guide-hero h1")
+    assert page.locator(".guide-hero h1").inner_text().strip() == "操作说明"
+    assert "active" in (entry.get_attribute("class") or "")
+    assert entry.get_attribute("aria-current") == "page"
+
+    # 顺序：工具包配置 → 流程速览 → 参考手册 → 工具/航材清单 → 数据查看与编辑 → 速查/FAQ
+    order = page.locator("[data-guide-block], [data-guide-module]").evaluate_all(
+        "els => els.map(e => e.getAttribute('data-guide-block') || e.getAttribute('data-guide-module'))")
+    assert order == ["setup", "flow", "manuals", "lists", "data", "faq"], order
+    # 工具包配置步骤：页首置顶 + 参考手册「首次配置」各一份（同一片段）
+    assert page.locator('[data-guide-block="setup"] .guide-toolkit-steps').count() == 1
+    assert page.locator('[data-guide-module="manuals"] .guide-toolkit-steps').count() == 1
+    for text in ("参考手册", "工具 / 航材清单", "数据查看与编辑", "一页速查"):
+        assert page.locator(".guide-section-head h2", has_text=text).count() >= 1
+    manual_text = page.locator('[data-guide-module="manuals"]').inner_text()
+    assert "不打包 ZIP" in manual_text and "只输出文件夹" in manual_text
+    assert "同名 ZIP" not in page.locator("#guide-manuals").inner_text()
+
+    # 锚点跳转可用
+    page.click('.guide-toc a[href="#guide-manuals"]')
+    page.wait_for_timeout(200)
+    assert page.evaluate("location.hash") == "#guide-manuals"
+    page.screenshot(path=str(e2e_shots / "e2e_guide_page.png"), full_page=True)
+
+    # 窄屏无横向溢出、无 JS 错误
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(server_base + "/guide")
+    page.wait_for_selector(".guide-hero h1")
+    overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+    assert not overflow, "窄屏下操作说明页出现横向溢出"
     assert not js_errors, f"页面存在JS错误: {js_errors}"

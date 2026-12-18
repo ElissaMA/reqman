@@ -1,4 +1,4 @@
-# ReqMan 定检准备系统 V3.10.10
+# ReqMan 定检准备系统 V3.10.11
 
 > 飞机定检全流程数字化管理 · 本地轻量 Web · 只读对接川航 AMRO
 
@@ -34,6 +34,8 @@ python src/reqman/app.py       # 或双击 start.bat
 访问 http://127.0.0.1:5001
 
 ## 操作说明
+
+- **页面内操作说明（随版本更新）**：左侧品牌「ReqMan 定检准备系统」下点「操作说明」（`/guide`）查看按模块整理的操作流程——页首工具包配置 → 参考手册 → 工具 / 航材清单 → 数据查看与编辑 → 速查 / FAQ。版本号自动取 `config.VERSION`；使用类型、参考手册类型及示例随配置自动同步。
 
 ### 工卡与工卡组
 
@@ -75,11 +77,10 @@ python src/reqman/app.py       # 或双击 start.bat
    - 录入只做基本校验（非空 / 长度 / 无控制字符 / 含字母数字），不限定具体格式；
   切换类型会自动更新输入提示。是否对应正确文档由导出时的「首条结果匹配」兜底
    工卡组的参考手册会**随分类/工具/航材一并同步到组内每张工卡**（组数据覆盖组内工卡，与工具/航材同口径）。
-2. 首次使用：点预览页「下载参考手册」旁的配置包 `airnav_manuals_setup.zip`（或访问 `/generate/manuals-package`），解压后运行 `register_protocol.bat` 注册 `ReqManManuals://` 协议（**独立于 AMRO 的 `ReqManLogin`，互不覆盖**）。
+2. 首次使用：点页头「配置工具包」下载 `reqman_toolkit_setup.zip`（`/toolkit/setup-package`；`/generate/manuals-package` 也跳转到此），解压到固定目录后运行 `register_protocol.bat`：一次安装同时启用 AMRO 一键登录（`ReqManLogin://`）与参考手册导出（`ReqManManuals://`），首次约 1–2 分钟联网准备环境（换电脑 / 移动工具包后需重新运行）。
 3. 需求单预览页「下载参考手册」下拉 → 选专业（显示该专业手册条数，为 0 置灰）→ 自动唤起本地工具导出。
 
-输出：`桌面/定检参考手册（B-1822 45A 发动机）<日期>/发动机/<工卡组或工卡号>/<标题>.pdf`，并打包同名 ZIP。
-带 EB/MT 附件的手册，附件自动下载到同级 `{标题}_附件/` 子目录。
+输出：桌面生成一个**文件夹** `定检参考手册（B-机号 描述 专业）<日期>/`（**直接输出文件夹，不打包 ZIP**；同名已存在时自动加时间后缀、不覆盖旧结果）。内含 `<工卡组名或工卡号>/<标题>.pdf`、`_manifest.csv`（导出清单）与 `_failed.log`（失败清单）；带 EB/MT 附件的手册，附件在同级 `{标题}_附件/` 子目录；失败截图 `_error_<标题>.png` 留在对应子目录。
 
 > **爬取在本地 Windows 执行**，服务器只存章节号、不装 playwright、不存 PDF。
 > 本地需能访问 AirNavX（公司网络/VPN）。
@@ -111,9 +112,9 @@ python src/reqman/app.py       # 或双击 start.bat
 
 | 目的 | 命令 | 规模 | 耗时 |
 |---|---|---|---|
-| 日常回归（默认） | `pytest` | 1008 项 | 约 47s |
-| 覆盖率报告 | `pytest --cov=reqman --cov-report=term-missing` | 1008 项 | 约 76s |
-| 浏览器端到端 | `pytest tests/e2e -m e2e` | 17 项 | 约 26s |
+| 日常回归（默认） | `pytest` | 1057 项 | 约 45s |
+| 覆盖率报告 | `pytest --cov=reqman --cov-report=term-missing` | 1057 项 | 约 75s |
+| 浏览器端到端 | `pytest tests/e2e -m e2e` | 18 项 | 约 30s |
 | 批量数据/并发性能 | `pytest -m slow` | 4 项 | 约 30s |
 
 要点：

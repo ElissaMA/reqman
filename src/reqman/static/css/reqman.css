@@ -67,12 +67,47 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .side-brand {
     min-height: 82px;
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    align-items: stretch;
     gap: 10px;
-    padding: 16px 18px;
+    padding: 14px 18px 12px;
     border-bottom: 1px solid rgba(255,255,255,.1);
 }
-.side-brand > a { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; min-width: 0; }
+.side-brand .brand-home { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; min-width: 0; }
+.side-guide-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 1px solid rgba(255,255,255,.22);
+    border-radius: 7px;
+    background: rgba(255,255,255,.06);
+    color: #e6eef5;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    line-height: 1.25;
+    text-decoration: none;
+    transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.side-guide-link:hover { color: #fff; background: rgba(255,255,255,.13); border-color: rgba(255,255,255,.4); }
+.side-guide-link.active { color: #0b1f33; background: #f3b55f; border-color: #f3b55f; }
+.side-guide-link.active .guide-link-icon { border-color: rgba(11,31,51,.55); }
+.guide-link-icon {
+    width: 15px;
+    height: 15px;
+    display: grid;
+    place-items: center;
+    flex: 0 0 15px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: 0;
+}
 .brand-mark {
     width: 38px;
     height: 38px;

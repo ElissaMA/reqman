@@ -12,7 +12,7 @@
 <body>
 {% set p = request.path %}
 {% set in_data_mgmt = p.startswith('/card/') and not p.startswith('/card/logs') %}
-{% set page_context = '工作包' if p.startswith('/upload') or p.startswith('/generate') else '库存查询' if p.startswith('/inventory') else '操作日志' if p.startswith('/card/logs') else '数据管理' if p.startswith('/card/') else '工作台' %}
+{% set page_context = '操作说明' if p.startswith('/guide') else '工作包' if p.startswith('/upload') or p.startswith('/generate') else '库存查询' if p.startswith('/inventory') else '操作日志' if p.startswith('/card/logs') else '数据管理' if p.startswith('/card/') else '工作台' %}
 {% set flashes = get_flashed_messages(with_categories=true) %}
 <script>window.__flashes = {{ flashes|tojson }};</script>
 {#- 参考手册类型元数据：唯一来源是 services/manual_chapter.py，经 context 传入 -#}
@@ -57,9 +57,12 @@
 <div class="app-shell">
     <aside class="side-nav" aria-label="主导航">
         <div class="side-brand">
-            <a href="/" aria-label="返回工作包">
+            <a class="brand-home" href="/" aria-label="返回工作包">
                 <span class="brand-mark" aria-hidden="true">RM</span>
                 <span class="brand-copy"><span class="brand-en">ReqMan <span class="brand-ver">v{{ config.VERSION }}</span></span><span class="brand-zh">定检准备系统</span></span>
+            </a>
+            <a id="guideEntryLink" class="side-guide-link{{ ' active' if p.startswith('/guide') }}" href="/guide"{% if p.startswith('/guide') %} aria-current="page"{% endif %}>
+                <span class="guide-link-icon" aria-hidden="true">?</span><span>操作说明</span>
             </a>
         </div>
         <div class="side-nav-body">

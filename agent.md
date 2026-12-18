@@ -36,6 +36,7 @@
 ## 四、提交/合并/推送（三项分开，各自需用户确认）
 
 - 提交前必查：CHANGELOG 必改；README/SERVER_README/agent.md 按改动类型同步更新
+- 操作说明维护：涉及用户可见的操作流程、界面按钮/字段、导出产物变化时，同一提交更新 `src/reqman/templates/guide/index.html`（页面「操作说明」`/guide`）；工具包配置步骤只改 `src/reqman/templates/guide/_toolkit_setup.html`（页首与参考手册模块共用）。版本号自动取 `config.VERSION`，使用类型/手册类型及示例自动取 `USAGE_TYPES` / `manual_chapter`，禁止在说明页手写死版本号或重复维护选项清单。
 - 文档生命周期：计划类文档（docs/**/plans、修复计划）执行完成即删除；设计类文档（specs）长期保留；文档必须描述现状而非历史
 - **提交**：汇报结果，等待用户确认后执行 `git commit`
 - **合并**：等待用户确认后执行分支合并

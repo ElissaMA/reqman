@@ -120,6 +120,7 @@ def create_app(db_file=None, cookie_file=None):
     # 蓝图
     from .blueprints.cards_bp import cards_bp
     from .blueprints.generate_bp import generate_bp
+    from .blueprints.guide_bp import guide_bp
     from .blueprints.inventory_bp import inventory_bp
     from .blueprints.logs_bp import bp as logs_bp
     from .blueprints.packages_bp import packages_bp
@@ -127,6 +128,7 @@ def create_app(db_file=None, cookie_file=None):
     app.register_blueprint(cards_bp)
     app.register_blueprint(packages_bp)
     app.register_blueprint(generate_bp)
+    app.register_blueprint(guide_bp)
     app.register_blueprint(logs_bp)
     app.register_blueprint(inventory_bp)
 
