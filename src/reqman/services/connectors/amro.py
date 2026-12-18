@@ -43,6 +43,10 @@ class AmroBlocked(RuntimeError):
     """AMRO 网关拦截（HTTP 403）：网络不可达或被防火墙判定为威胁。"""
 
 
+class AmroFetchIncomplete(RuntimeError):
+    """AMRO 分页未拉全（未达 total / 达到页数上限）：绝不以部分数据代替全量。"""
+
+
 def amro_client(**kwargs) -> httpx.AsyncClient:
     """创建统一 AMRO 客户端：固定 UA + 校验证书 + 忽略系统代理环境变量。"""
     headers = dict(kwargs.pop("headers", None) or {})
@@ -249,10 +253,14 @@ async def fetch_all_pages(
 ) -> list[dict]:
     """分页拉全量：page 自增，rows 默认 500（base_form 可覆盖）。
 
-    终止条件：空页，或 len(rows) >= total（total>0 时）。
-    BM_TSK_LIST 语义 total 恒 0 → 依赖空页终止。
+    终止条件：已取满 total（total>0 时），或空页（total==0 的端点如 BM_TSK_LIST）。
+    完整性校验（2026-12）：若 total>0 但未取满（达 max_pages 上限或提前遇到空页），
+    或 total==0 却耗尽 max_pages，一律抛 AmroFetchIncomplete —— 绝不把「部分数据」
+    当全量返回（否则版本检查会把缺的卡误判为查无作废；飞机同步会误删在册飞机）。
     """
     rows: list[dict] = []
+    total = 0
+    completed = False
     page = 1
     while page <= max_pages:
         form = dict(base_form)
@@ -260,11 +268,21 @@ async def fetch_all_pages(
         form.setdefault("rows", 500)
         body = await query_plugin(client, cookies, plugin, form, timeout=timeout)
         data = body.get("data") or []
+        total = int(body.get("total") or 0)
         if not data:
+            # total>0 却提前空页 → 未拉全；total==0 端点靠空页正常结束
+            completed = not (total and len(rows) < total)
             break
         rows.extend(data)
-        total = body.get("total") or 0
-        if total and len(rows) >= int(total):
+        if total and len(rows) >= total:
+            completed = True
             break
         page += 1
+    if not completed:
+        got = len(rows)
+        expect = f"/{total}" if total else ""
+        raise AmroFetchIncomplete(
+            f"AMRO 分页未拉全（{plugin}）：已取 {got}{expect} 条"
+            f"（达到页数上限 {max_pages} 或提前遇到空页），拒绝使用部分数据"
+        )
     return rows

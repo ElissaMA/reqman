@@ -347,3 +347,50 @@ class TestAmroDataNull:
         monkeypatch.setattr(amro, "query_plugin", fake_query_plugin)
         rows = asyncio.run(amro.query_single_pn(object(), {}, "PN-1", "01"))
         assert rows == [{"swerk": "KM01"}]
+
+
+class TestFetchAllPagesCompleteness:
+    """v3.10.10：分页必须拉全；部分数据一律抛 AmroFetchIncomplete，不当全量返回。"""
+
+    @staticmethod
+    def _run_async(coro):
+        return asyncio.run(coro)
+
+    def test_complete_pull_returns_all_rows(self, monkeypatch):
+        async def fake_query_plugin(client, cookies, plugin, form, *, timeout=30):
+            if form["page"] == 1:
+                return {"code": 200, "total": 3, "data": [{"i": 1}, {"i": 2}]}
+            return {"code": 200, "total": 3, "data": [{"i": 3}]}
+
+        monkeypatch.setattr(amro, "query_plugin", fake_query_plugin)
+        rows = self._run_async(amro.fetch_all_pages(object(), {}, "TD_JC_SMJC_LIST", {"rows": 2}))
+        assert [r["i"] for r in rows] == [1, 2, 3]
+
+    def test_early_empty_page_before_total_raises(self, monkeypatch):
+        async def fake_query_plugin(client, cookies, plugin, form, *, timeout=30):
+            if form["page"] == 1:
+                return {"code": 200, "total": 25, "data": [{"i": i} for i in range(10)]}
+            return {"code": 200, "total": 25, "data": []}      # 提前空页
+
+        monkeypatch.setattr(amro, "query_plugin", fake_query_plugin)
+        with pytest.raises(amro.AmroFetchIncomplete) as exc:
+            self._run_async(amro.fetch_all_pages(object(), {}, "TD_JC_SMJC_LIST", {"rows": 10}, max_pages=5))
+        msg = str(exc.value)
+        assert "分页未拉全" in msg and "10/25" in msg and "TD_JC_SMJC_LIST" in msg
+
+    def test_max_pages_exhausted_with_total_raises(self, monkeypatch):
+        async def fake_query_plugin(client, cookies, plugin, form, *, timeout=30):
+            return {"code": 200, "total": 100, "data": [{"i": form["page"]}]}
+
+        monkeypatch.setattr(amro, "query_plugin", fake_query_plugin)
+        with pytest.raises(amro.AmroFetchIncomplete) as exc:
+            self._run_async(amro.fetch_all_pages(object(), {}, "TD_JC_NRCJC_LIST", {"rows": 1}, max_pages=3))
+        assert "3/100" in str(exc.value)
+
+    def test_zero_total_exhausting_max_pages_raises(self, monkeypatch):
+        async def fake_query_plugin(client, cookies, plugin, form, *, timeout=30):
+            return {"code": 200, "total": 0, "data": [{"i": form["page"]}]}
+
+        monkeypatch.setattr(amro, "query_plugin", fake_query_plugin)
+        with pytest.raises(amro.AmroFetchIncomplete):
+            self._run_async(amro.fetch_all_pages(object(), {}, "BM_TSK_LIST", {"rows": 1}, max_pages=2))

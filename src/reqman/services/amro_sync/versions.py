@@ -58,21 +58,21 @@ def _clean_text(v) -> str:
 _REV_CONTENT_FIELD = {"CSC": "HIGHLIGHT", "FLA": "HIGHLIGHT",
                       "EO": "SUPPLE_INFO", "QEC": "SUPPLE_INFO"}
 
+# 所有工卡查询的统一过滤：先机队 A320，再发布状态=已发布（status=ISSUED），
+# 以及页面隐藏域 jcStatus=Y（有效性=有效）。
+_PUBLISHED_FILTER: dict[str, str] = {"fleet": AMRO_CARD_FLEET, "status": "ISSUED", "jcStatus": "Y"}
+
 
 def _rev_fields(code: str, row: dict | None) -> tuple[str, str]:
-    """从 AMRO 行取 (改版原因, 修订内容)，按工卡家族选字段并清洗；缺失为空串。"""
+    """从 AMRO 行取 (改版原因, 修订内容)，严格按工卡家族取唯一对应字段并清洗。
+
+    不做跨族字段兜底：HIGHLIGHT 与 SUPPLE_INFO 在不同工卡库含义不同，
+    取不到就是空串（由页面自己的字段语义决定，不借别的字段顶替）。
+    """
     row = row or {}
     fam = _family_of(code)
-    candidates = ("HIGHLIGHT", "SUPPLE_INFO")
-    preferred = _REV_CONTENT_FIELD.get(fam)
-    if preferred:
-        candidates = (preferred,) + tuple(c for c in candidates if c != preferred)
-    content = ""
-    for key in candidates:
-        value = _clean_text(row.get(key))
-        if value:
-            content = value
-            break
+    field = _REV_CONTENT_FIELD.get(fam, "")
+    content = _clean_text(row.get(field)) if field else ""
     return _clean_text(row.get("REV_REASON")), content
 
 
@@ -362,39 +362,53 @@ def start_package_version_check(store, session_store, package_id: str, pkg_data:
     finished_date = datetime.now(BJ).strftime("%Y-%m-%d")
 
     def job():
-        task_codes = list(dict.fromkeys(
-            it.get("task_code") for it in pkg_data.get("all_items", [])
-            if it.get("task_code") and not is_cancelled_item(it)))
+        try:
+            task_codes = list(dict.fromkeys(
+                it.get("task_code") for it in pkg_data.get("all_items", [])
+                if it.get("task_code") and not is_cancelled_item(it)))
 
-        async def _inner():
-            async with amro.amro_client() as client:
-                return await check_cards_against_amro(store, client, cookies, task_codes)
+            async def _inner():
+                async with amro.amro_client() as client:
+                    return await check_cards_against_amro(store, client, cookies, task_codes)
 
-        report = asyncio.run(_inner())
-        filename = f"amro_pkg_version_report_{package_id}.xlsx"
-        (amro_sync.OUTPUT_DIR / filename).write_bytes(build_version_report_excel(
-            report, title_label=build_package_label(pkg_data, with_date=True) or package_id,
-            finished_date=finished_date))
-        if not (amro_sync.OUTPUT_DIR / filename).is_file():
-            raise RuntimeError(f"改版清单写入失败：{filename}")
-        text = _version_summary(report["revised"], report["new_added"], report["cancelled"],
-                                report["checked"],
-                                _unchecked_note(report["skipped_dp"], report["skipped_other"],
-                                                report["skipped_not_in_store"],
-                                                report["skipped_cancelled"]))
-        summary = {"revised": len(report["revised"]), "new_added": len(report["new_added"]),
-                   "cancelled": len(report["cancelled"]),
-                   "cancelled_items": report["cancelled"],
-                   "checked": report["checked"], "filename": filename, "text": text,
-                   "skipped_cancelled": report["skipped_cancelled"],
-                   "skipped_total": report["skipped_total"]}
-        save_last_query_result(
-            "package_version", "检查工作包工卡版本",
-            f"版本检查完成（{label}）：{text}（预览页可下载改版清单）",
-            download_url=f"/generate/package-version-report?package_id={package_id}",
-            output_dir=amro_sync.OUTPUT_DIR, file=filename,
-            data={"cancelled_items": report["cancelled"]})
-        return summary
+            report = asyncio.run(_inner())
+            filename = f"amro_pkg_version_report_{package_id}.xlsx"
+            (amro_sync.OUTPUT_DIR / filename).write_bytes(build_version_report_excel(
+                report, title_label=build_package_label(pkg_data, with_date=True) or package_id,
+                finished_date=finished_date))
+            if not (amro_sync.OUTPUT_DIR / filename).is_file():
+                raise RuntimeError(f"改版清单写入失败：{filename}")
+            text = _version_summary(report["revised"], report["new_added"], report["cancelled"],
+                                    report["checked"],
+                                    _unchecked_note(report["skipped_dp"], report["skipped_other"],
+                                                    report["skipped_not_in_store"],
+                                                    report["skipped_cancelled"]))
+            summary = {"revised": len(report["revised"]), "new_added": len(report["new_added"]),
+                       "cancelled": len(report["cancelled"]),
+                       "cancelled_items": report["cancelled"],
+                       "checked": report["checked"], "filename": filename, "text": text,
+                       "skipped_cancelled": report["skipped_cancelled"],
+                       "skipped_total": report["skipped_total"]}
+            save_last_query_result(
+                "package_version", "检查工作包工卡版本",
+                f"版本检查完成（{label}）：{text}（预览页可下载改版清单）",
+                download_url=f"/generate/package-version-report?package_id={package_id}",
+                output_dir=amro_sync.OUTPUT_DIR, file=filename,
+                data={"cancelled_items": report["cancelled"]})
+            return summary
+        except Exception as exc:
+            # 失败快照：让「上次检查失败」在刷新/重启后仍可见（原实现只有短暂的 toast）
+            try:
+                save_last_query_result(
+                    "package_version", "检查工作包工卡版本",
+                    f"版本检查失败（{label}）：{exc}",
+                    output_dir=amro_sync.OUTPUT_DIR,
+                    data={"error": str(exc), "package_id": package_id,
+                          "label": label, "cancelled_items": []},
+                )
+            except Exception:
+                logger.warning("逐包版本检查失败摘要写入失败", exc_info=True)
+            raise
 
     return run_query("package_version", "检查工作包工卡版本", job,
                      extra={"package_id": package_id, "label": label})
@@ -451,28 +465,26 @@ def start_inventory_query(svc, staged_path: Path, output_stem: str,
     return run_query("inventory_query", "查询库存", job)
 
 async def _pull_smjc_versions(client, cookies, *, fetch=None) -> dict[str, dict]:
-    """拉定检例行卡（SMJC）版本清单 → {task_code: row}。
+    """拉定检例行卡（SMJC）已发布版本清单 → {task_code: row}。
 
-    WRITE_DATE 零缺失（amro-research 实测）；fleet=AMRO_CARD_FLEET 服务端过滤
-    （2026-09-01 实测 1319→745，约 2 页秒级）。EO/其他卡版本由
-    TD_JC_ALL_GET_ENTITY_BY_JCNO 逐卡直查（_get_entity_by_jcno），不再全量拉
-    EOJC 深分页（2026-09-03 教训：深分页延迟逐页递增不可控，击穿 150s 超时，
-    全量 12 页约 12 分钟亦慢于逐卡）。
+    统一过滤：先 fleet=A320，再 status=ISSUED（已发布）+ jcStatus=Y（有效）。
+    实测 2026-12-18：fleet+已发布后 total=687（全为 ISSUED），约 2 页。
+    分页由 fetch_all_pages 保证拉全；未拉全/异常 → 上层抛 VersionCheckError 整体中止。
+    EO 不走此端点（改走 TD_JC_ALL_EOJC_LIST 按卡号过滤）。
     """
     fetch = fetch or amro.fetch_all_pages
     rows = await fetch(client, cookies, "TD_JC_SMJC_LIST",
-                       {"status": "ISSUED", "jcStatus": "Y", "rows": 500,
-                        "fleet": AMRO_CARD_FLEET}, timeout=150)
+                       {**_PUBLISHED_FILTER, "rows": 500}, timeout=150)
     return {code: row for row in rows
             if (code := str(row.get("JC_NO", "")).strip())}
 
 
 
 async def _pull_amro_family(client, cookies, plugin, form, prefixes, *, fetch=None) -> dict[str, dict]:
-    """通用实时全量拉取某 AMRO 端点 → {task_code: row}（fleet 已在 form 内过滤）。
+    """通用实时全量拉取某 AMRO 端点 → {task_code: row}（过滤条件已在 form 内）。
 
-    prefix 过滤避免邻族误并入（如 EOJC 端点也会带回 QECJC/ERJC）。拉取异常由调用方
-    回退逐卡 _get_entity_by_jcno，避免误判作废。
+    prefix 过滤避免邻族误并入（如 QECJC 端点可能带回其它前缀行）。
+    拉取异常/分页未拉全由调用方转成 VersionCheckError，整体中止（无逐卡回退）。
     """
     fetch = fetch or amro.fetch_all_pages
     rows = await fetch(client, cookies, plugin, dict(form), timeout=150)
@@ -498,61 +510,87 @@ async def _get_entity_by_jcno(client, cookies, jcno, *, query=None) -> dict | No
     return data if isinstance(data, dict) and data else None
 
 
-async def _get_list_row_by_jcno(client, cookies, plugin, code, *, query=None) -> dict | None:
-    """列表端点按卡号服务端过滤取精确行（带改版字段）→ row 或 None。
+class VersionCheckError(RuntimeError):
+    """版本检查取数/判定失败：整体中止，不换源、不写库、不出报告。
 
-    统一先带 fleet=AMRO_CARD_FLEET(A320) 机队过滤、再按工卡号查。
-    jcNo 是模糊过滤，可能命中别的卡或同卡号的历史版本，故要求 JC_NO 精确相等；
-    冻结状态过滤为 ISSUED + jcStatus=Y（当前发布版）。
+    文案直接面向用户：指出失败的阶段、接口、涉及的工卡号与底层原因，
+    并明确「未更新任何工卡、未生成改版清单」。
     """
-    query = query or amro.query_plugin
-    body = await query(client, cookies, plugin, {
-        "fleet": AMRO_CARD_FLEET, "jcNo": str(code),
-        "status": "ISSUED", "jcStatus": "Y", "rows": 20,
-    })
-    data = body.get("data") if isinstance(body, dict) else None
-    if not isinstance(data, list):
-        return None
-    target = str(code).strip()
-    for r in data:
-        if not isinstance(r, dict) or str(r.get("JC_NO", "")).strip() != target:
-            continue
-        status = str(r.get("STATUS", "")).upper()
-        if not status or status == "ISSUED":
-            return r
-    return None
+
+    def __init__(self, stage: str, plugin: str = "", card_code: str = "", cause: object = ""):
+        self.stage = stage
+        self.plugin = plugin
+        self.card_code = str(card_code or "").strip()
+        self.cause = str(cause or "").strip()
+        parts = [stage]
+        if plugin:
+            parts.append(f"接口 {plugin}")
+        if self.card_code:
+            parts.append(f"工卡 {self.card_code}")
+        head = "；".join(parts)
+        if self.cause:
+            head += f"：{self.cause}"
+        super().__init__(
+            f"{head}。本次检查已中止，未更新任何工卡、未生成改版清单；"
+            "请稍后重试，若持续失败请检查 AMRO 登录状态或联系管理员"
+        )
 
 
 async def _get_eojc_row_by_list(client, cookies, code, *, query=None) -> dict | None:
-    """EO 工卡按卡号走 EOJC 列表端点取当前版本行（带 SUPPLE_INFO / REV_REASON）。
+    """EO 工卡按卡号走 EOJC 列表端点（唯一数据源；无任何回退）。
 
-    逐卡实体 TD_JC_ALL_GET_ENTITY_BY_JCNO 不返回修订内容（EO 为 SUPPLE_INFO 补充信息）
-    与改版原因（REV_REASON）；TD_JC_ALL_EOJC_LIST 带这两个字段且支持 jcNo 服务端过滤
-    （实测 0.1~0.2s/次）。同卡号还可能有 STATUS=ARCHIVED 旧版（SUPPLE_INFO 是脏值），
-    故必须带 status=ISSUED 并精确匹配 JC_NO；查不到返回 None，由调用方回退实体接口。
+    过滤条件与 EO 工卡清单页检索一致：先机队 fleet=A320、再发布状态 status=ISSUED
+    （+ jcStatus=Y 有效），最后按 jcNo 取该卡。正常恰好返回 1 条有效记录
+    （该行带 WRITE_DATE / SUPPLE_INFO / REV_REASON），它就是有效版本：
+      - 0 条 → 返回 None（AMRO 已发布清单查无此卡 → 上层按待人工确认作废处理）
+      - 多条 → ValueError（上层包成 VersionCheckError，整体失败，不取第一条）
+      - data 非列表 → ValueError（响应结构异常）
+    不做 ARCHIVED/ISSUED 自行挑行；也不回退实体接口。
     """
-    return await _get_list_row_by_jcno(client, cookies, "TD_JC_ALL_EOJC_LIST", code, query=query)
+    query = query or amro.query_plugin
+    body = await query(client, cookies, "TD_JC_ALL_EOJC_LIST", {
+        "fleet": AMRO_CARD_FLEET, "status": "ISSUED", "jcStatus": "Y",
+        "jcNo": str(code), "rows": 20,
+    })
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, list):
+        raise TypeError(f"返回结构异常：data 应为列表，实际为 {type(data).__name__}")
+    target = str(code).strip()
+    rows = [r for r in data
+            if isinstance(r, dict) and str(r.get("JC_NO", "")).strip() == target]
+    if not rows:
+        return None
+    if len(rows) > 1:
+        raise ValueError(f"按卡号查询返回 {len(rows)} 条（预期 1 条），请人工核对 AMRO")
+    return rows[0]
 
 
-async def _get_smjc_row_by_list(client, cookies, code, *, query=None) -> dict | None:
-    """定检 CSC 工卡按卡号走 SMJC 列表端点取行（带 HIGHLIGHT / REV_REASON）。
-
-    用于 SMJC 全量拉取失败后的回退：逐卡实体同样缺改版字段，而列表端点支持
-    jcNo 服务端过滤（实测 0.2s/次）。
-    """
-    return await _get_list_row_by_jcno(client, cookies, "TD_JC_SMJC_LIST", code, query=query)
-
+# 四族工卡版本检查的唯一权威端点（均只读）
+_FAMILY_PLUGIN: dict[str, str] = {
+    "CSC": "TD_JC_SMJC_LIST",
+    "FLA": AMRO_FLA_PLUGIN,
+    "QEC": "TD_JC_ALL_QECJC_LIST",
+    "EO": "TD_JC_ALL_EOJC_LIST",
+}
+_FAMILY_STAGE: dict[str, str] = {
+    "CSC": "拉取定检工卡清单",
+    "FLA": "拉取飞机维护工卡清单",
+    "QEC": "拉取 QEC/ER 工卡清单",
+    "EO": "按卡号查询 EO 工卡",
+}
 
 
 async def _collect_card_versions(store, client, cookies, codes, *, fetch=None, query=None) -> dict[str, dict]:
-    """按卡号收集 AMRO 版本行（实时四端点，全量/逐包两处共用）。
+    """按卡号收集 AMRO 版本行（四族各自唯一权威来源、统一过滤、无回退）。
 
-    定检 CSC* → SMJC 全量拉；飞机维护 FLA* → FLA 端点全量拉（未确认前回退逐卡）；
-    QEC/ER（QECJC*/ERJC*）→ EOJC 端点全量拉；EO（EOJC*）→ 对候选集存在的号逐卡走
-    EOJC 列表端点按卡号过滤（带改版原因/修订内容；实体接口无这两字段）。
-    非四家族 / DP 不进 versions。各端点均先按 fleet=A320 机队过滤。
-    全量拉取失败 → 该家族回退逐卡：CSC 优先 SMJC 列表按卡号过滤（带改版字段），
-    再兜底实体 _get_entity_by_jcno；FLA/QEC 实体已带改版字段，直接逐卡实体。
+    统一过滤：先机队 fleet=A320，再发布状态 status=ISSUED（+ jcStatus=Y 有效）：
+      定检 CSC      → TD_JC_SMJC_LIST 全量（必须拉全，达到 total）
+      飞机维护 FLA  → TD_JC_NRCJC_LIST 全量（必须拉全）
+      QEC/ER        → TD_JC_ALL_QECJC_LIST 全量（必须拉全）
+      EO            → TD_JC_ALL_EOJC_LIST 按卡号查（正常恰好 1 条有效记录）
+    任一查询失败 / 结构异常 / 分页未拉全 / EO 返回多条 → 抛 VersionCheckError，
+    整个版本检查中止（不换端点、不取近似数据、不写库）。
+    非四家族 / DP 不进 versions。
     """
     wanted = {str(c).strip() for c in codes if str(c).strip()}
     fam: dict[str, set[str]] = {"CSC": set(), "FLA": set(), "QEC": set(), "EO": set()}
@@ -561,49 +599,44 @@ async def _collect_card_versions(store, client, cookies, codes, *, fetch=None, q
         if f:
             fam[f].add(c)
     versions: dict[str, dict] = {}
+    fetch = fetch or amro.fetch_all_pages
 
-    async def _fallback_per_card(codes_in: set[str]) -> None:
-        for code in sorted(codes_in):
-            row = await _get_entity_by_jcno(client, cookies, code, query=query)
-            if row is not None:
-                versions[code] = row
-
-    async def _fallback_list_then_entity(codes_in: set[str], list_lookup) -> None:
-        """列表端点按卡号过滤取行（带改版字段）；查不到再回退实体接口（不误判作废）。"""
-        for code in sorted(codes_in):
-            row = await list_lookup(code)
-            if row is None:
-                row = await _get_entity_by_jcno(client, cookies, code, query=query)
-            if row is not None:
-                versions[code] = row
+    async def _pull_full(family: str) -> None:
+        plugin = _FAMILY_PLUGIN[family]
+        form = {**_PUBLISHED_FILTER, "rows": 500}
+        try:
+            if family == "CSC":
+                rows = await _pull_smjc_versions(client, cookies, fetch=fetch)
+            elif family == "FLA":
+                rows = await _pull_amro_family(client, cookies, plugin, form, ("FLA",), fetch=fetch)
+            else:  # QEC/ER
+                rows = await _pull_amro_family(
+                    client, cookies, plugin, form, ("QECJC", "ERJC"), fetch=fetch)
+        except amro.AmroSessionExpired:
+            raise
+        except VersionCheckError:
+            raise
+        except (httpx.HTTPError, ValueError, RuntimeError, TypeError) as exc:
+            raise VersionCheckError(_FAMILY_STAGE[family], plugin, cause=exc) from exc
+        versions.update(rows)
 
     if fam["CSC"]:
-        try:
-            versions.update(await _pull_smjc_versions(client, cookies, fetch=fetch))
-        except (httpx.HTTPError, ValueError, RuntimeError):
-            await _fallback_list_then_entity(
-                fam["CSC"], lambda c: _get_smjc_row_by_list(client, cookies, c, query=query))
+        await _pull_full("CSC")
     if fam["FLA"]:
-        # FLA 端点待实时只读探测确认后加入 amro.READONLY_PLUGINS；未确认前直走逐卡（不误判作废）。
-        if AMRO_FLA_PLUGIN in getattr(amro, "READONLY_PLUGINS", frozenset()):
-            try:
-                versions.update(await _pull_amro_family(
-                    client, cookies, AMRO_FLA_PLUGIN,
-                    {"rows": 500, "fleet": AMRO_CARD_FLEET}, ("FLA",), fetch=fetch))
-            except (httpx.HTTPError, ValueError, RuntimeError):
-                await _fallback_per_card(fam["FLA"])
-        else:
-            await _fallback_per_card(fam["FLA"])
+        await _pull_full("FLA")
     if fam["QEC"]:
-        try:
-            versions.update(await _pull_amro_family(
-                client, cookies, "TD_JC_ALL_QECJC_LIST",
-                {"rows": 500, "fleet": AMRO_CARD_FLEET}, ("QECJC", "ERJC"), fetch=fetch))
-        except (httpx.HTTPError, ValueError, RuntimeError):
-            await _fallback_per_card(fam["QEC"])
+        await _pull_full("QEC")
     if fam["EO"]:
-        await _fallback_list_then_entity(
-            fam["EO"], lambda c: _get_eojc_row_by_list(client, cookies, c, query=query))
+        for code in sorted(fam["EO"]):
+            try:
+                row = await _get_eojc_row_by_list(client, cookies, code, query=query)
+            except amro.AmroSessionExpired:
+                raise
+            except (httpx.HTTPError, ValueError, RuntimeError, TypeError) as exc:
+                raise VersionCheckError(
+                    _FAMILY_STAGE["EO"], _FAMILY_PLUGIN["EO"], code, exc) from exc
+            if row is not None:
+                versions[code] = row
     return versions
 
 
@@ -672,7 +705,9 @@ async def full_version_check(store, client, cookies, *, fetch=None, query=None) 
             continue
         kind, updates, extra = _apply_card_row(card, row)
         if kind == "skip":
-            continue
+            raise VersionCheckError(
+                "比对工卡版本", _FAMILY_PLUGIN.get(_family_of(code), ""), code,
+                "AMRO 返回的编写日期（WRITE_DATE）为空，无法判定版本")
         if kind in ("revised", "new_added"):
             write_date_updates[card["id"]] = updates
             entry = {"task_code": code,
@@ -699,9 +734,11 @@ async def check_cards_against_amro(store, client, cookies, task_codes, *, fetch=
 
     仅处理卡库已存在的卡（包内新卡由人工前置入主库，不进版本报告）；
     已作废卡不参与检查（独立计入"已作废"，不与"未录入主库"混淆）。
-    检测到 AMRO 查无 → 仅记入报告 cancelled（待人工确认），不自动作废。
-    取数复用 _collect_card_versions（四家族实时取数：CSC 走 SMJC 全量拉、FLA 走 FLA 端点、
-    QEC-R 走 EOJC 端点全量拉、EO 按卡号直查）；仅四家族参与比对，其余按原因计入未检查：
+    检测到 AMRO 已发布清单查无 → 仅记入报告 cancelled（待人工确认），不自动作废。
+    取数复用 _collect_card_versions（四家族唯一来源、统一先 fleet=A320 再 status=ISSUED）：
+    CSC 走 SMJC 全量拉、FLA 走 NRCJC 全量拉、QEC-R 走 QECJC 全量拉、EO 走 EOJC 列表按卡号查。
+    任一取数失败 → 抛 VersionCheckError 整体中止（不写库、不出报告）。
+    仅四家族参与比对，其余按原因计入未检查：
     DP 项目 / 其他工卡（前缀不属于四家族）/ 未录入主库（四家族但卡库无记录）/ 已作废。
     """
     all_codes = list(dict.fromkeys(str(c).strip() for c in task_codes if str(c).strip()))
@@ -736,7 +773,9 @@ async def check_cards_against_amro(store, client, cookies, task_codes, *, fetch=
             continue
         kind, updates, extra = _apply_card_row(card, row)
         if kind == "skip":
-            continue
+            raise VersionCheckError(
+                "比对工卡版本", _FAMILY_PLUGIN.get(_family_of(code), ""), code,
+                "AMRO 返回的编写日期（WRITE_DATE）为空，无法判定版本")
         if kind in ("revised", "new_added"):
             write_date_updates[card["id"]] = updates
             entry = {"task_code": code,

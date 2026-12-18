@@ -330,7 +330,7 @@ class TestVersionCheckApi:
             return []
 
         async def fake_query(client_, cookies, plugin, form, **kw):
-            return {"code": 200, "data": {}}   # EO 卡实体直查：查无 → 作废
+            return {"code": 200, "data": []}   # EO 已发布清单按卡号查无 → 待确认作废候选
         monkeypatch.setattr(amro_mod, "fetch_all_pages", fake_fetch)
         monkeypatch.setattr(amro_mod, "query_plugin", fake_query)
 
@@ -510,15 +510,21 @@ class TestPackageVersionApi:
         monkeypatch.setattr(amro_sync, "require_amro_session", lambda: True)
         monkeypatch.setattr(amro_sync, "OUTPUT_DIR", tmp_path)  # 报告与持久摘要落 tmp_path
 
-        entity_rows = {
+        eo_rows = {
             "EOJC-A320-31-2026-007-A": {"JC_NO": "EOJC-A320-31-2026-007-A", "WRITE_DATE": "2026-08-01 09:00:00", "ZY": "电子",
-                                       "JCTITLE": "电子例行卡", "TASK": "RST"},
+                                         "JCTITLE": "电子例行卡", "TASK": "RST",
+                                         "SUPPLE_INFO": "补充信息A", "REV_REASON": "EO改版A"},
             "EOJC-A320-99-2026-999-Z": {"JC_NO": "EOJC-A320-99-2026-999-Z", "WRITE_DATE": "2026-08-01 09:00:00", "ZY": "机体",
-                                       "JCTITLE": "机体例行卡", "TASK": "RST"},
+                                         "JCTITLE": "机体例行卡", "TASK": "RST",
+                                         "SUPPLE_INFO": "补充信息B", "REV_REASON": "EO改版B"},
         }
 
         async def fake_query(client_, cookies, plugin, form, **kw):
-            return {"code": 200, "data": entity_rows.get(form.get("jcno"), {})}
+            # v3.10.10：EO 只走 EOJC 列表按卡号查（先机队/已发布过滤）；正常恰好 1 条
+            assert plugin == "TD_JC_ALL_EOJC_LIST"
+            assert form.get("fleet") == "A320" and form.get("status") == "ISSUED"
+            row = eo_rows.get(form.get("jcNo"))
+            return {"code": 200, "data": [row] if row else []}
         monkeypatch.setattr(amro_mod, "query_plugin", fake_query)
 
         store = app.extensions["store"]
@@ -547,10 +553,60 @@ class TestPackageVersionApi:
         assert s["filename"] == f"amro_pkg_version_report_{pkg_id}.xlsx"
         assert (tmp_path / s["filename"]).exists()
         assert store.find_by_code("EOJC-A320-31-2026-007-A")["write_date"] == "2026-08-01 09:00:00"
+        assert store.find_by_code("EOJC-A320-31-2026-007-A")["revision_reason"] == "EO改版A"
+        assert store.find_by_code("EOJC-A320-31-2026-007-A")["revision_content"] == "补充信息A"
         # 持久摘要显示机号+描述，而非 package_id 编号串
         last = amro_sync.get_last_query_result("package_version", output_dir=tmp_path)
         assert "B-1234 46A" in last["summary"]
         assert pkg_id not in last["summary"]
+
+    def test_package_version_check_failure_persisted_and_shown(
+            self, client, app, ajax_headers, monkeypatch, tmp_path):
+        """逐包版本检查失败：整体失败 + 持久化失败快照；刷新后上传页仍显示常驻错误提示，无报告文件。"""
+        import time as _time
+
+        import reqman.services.connectors.amro as amro_mod
+        from reqman.services import amro_sync
+        monkeypatch.setattr(amro_sync, "require_amro_session", lambda: True)
+        monkeypatch.setattr(amro_sync, "OUTPUT_DIR", tmp_path)
+        store = app.extensions["store"]
+        pkg_id = self._make_package(store)
+        card_before = dict(store.find_by_code("EOJC-A320-31-2026-007-A"))
+
+        async def boom_query(client_, cookies, plugin, form, **kw):
+            raise amro_mod.AmroSessionExpired("登录已失效（可能被其他登录挤掉）")
+
+        monkeypatch.setattr(amro_mod, "query_plugin", boom_query)
+
+        deadline = _time.time() + 5
+        while _time.time() < deadline and amro_sync.query_busy_message() is not None:
+            _time.sleep(0.05)
+        resp = client.post(f"/packages/{pkg_id}/amro-version-check", headers=ajax_headers)
+        assert resp.status_code == 200 and resp.get_json()["data"]["started"] is True
+
+        status = {}
+        deadline = _time.time() + 8
+        while _time.time() < deadline:
+            status = client.get("/packages/amro-version-status").get_json()["data"]
+            if status.get("status") in ("done", "error"):
+                break
+            _time.sleep(0.05)
+        assert status.get("status") == "error", status
+        assert "登录已失效" in status.get("error", "")
+        # 失败快照已持久化
+        last = amro_sync.get_last_query_result("package_version", output_dir=tmp_path)
+        assert "登录已失效" in (last.get("data", {}).get("error") or "")
+        # 未生成改版清单、未改动任何工卡
+        assert not (tmp_path / f"amro_pkg_version_report_{pkg_id}.xlsx").exists()
+        card_after = dict(store.find_by_code("EOJC-A320-31-2026-007-A"))
+        assert card_after["write_date"] == card_before["write_date"]
+        assert card_after["revision_reason"] == card_before["revision_reason"]
+        assert card_after["revision_content"] == card_before["revision_content"]
+        # 刷新上传页 → 常驻 alert-danger 仍在（不是只有短暂 toast）
+        html = client.get("/upload").get_data(as_text=True)
+        assert "上次检查工卡版本失败" in html
+        assert "登录已失效" in html
+        assert "下载逐包改版清单" not in html
 
     def test_package_version_check_busy_409(self, client, app, ajax_headers, monkeypatch):
         from reqman.services import amro_sync

@@ -30,15 +30,17 @@ def fake_amro_cards():
 
 
 @pytest.fixture
-def fake_entity_query():
-    """实体端点直查 mock：两张在册 EO 卡返回实体行，其余查无（→作废）。"""
+def fake_eo_query():
+    """EOJC 列表按卡号查询 mock：两张在册 EO 卡各返回 1 条有效记录，其余查无（data []）。"""
+    codes = {"EOJC-A320-31-2026-007-A": "2026-07-15 14:00:00",
+             "EOJC-A320-99-2026-999-Z": "2026-07-20 08:00:00"}
+
     async def query(client, cookies, plugin, form, **kw):
-        codes = {"EOJC-A320-31-2026-007-A": "2026-07-15 14:00:00",
-                 "EOJC-A320-99-2026-999-Z": "2026-07-20 08:00:00"}
-        jcno = form.get("jcno")
-        if jcno in codes:
-            return {"code": 200, "data": {"JC_NO": jcno, "WRITE_DATE": codes[jcno]}}
-        return {"code": 200, "data": {}}
+        assert plugin == "TD_JC_ALL_EOJC_LIST"
+        code = form.get("jcNo")
+        if code in codes:
+            return {"code": 200, "data": [{"JC_NO": code, "WRITE_DATE": codes[code]}]}
+        return {"code": 200, "data": []}
     return query
 
 
@@ -60,19 +62,19 @@ class TestFullVersionCheck:
         assert json_store.get(r["id"])["log_time"] == log_time_before
 
     def test_cancelled_report_only_without_store(self, json_store, fake_amro_cards,
-                                                 fake_entity_query, monkeypatch):
+                                                 fake_eo_query, monkeypatch):
         """版本检查检测到查无工卡 → 仅入报告（待人工确认），不自动作废。"""
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
         monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
         r = json_store.add("EOJC-A320-57-2025-002-B", "卡", "机体", "", "")
         rep = _run(amro_sync.full_version_check(json_store, None, {},
-                                                fetch=fake_amro_cards, query=fake_entity_query))
+                                                fetch=fake_amro_cards, query=fake_eo_query))
         assert "EOJC-A320-57-2025-002-B" in [c["task_code"] for c in rep["cancelled"]]
         card = json_store.get(r["id"])
         assert card is not None                        # 同 id 保留
         assert card["cancelled"] is False              # 不自动作废，待人工确认
 
-    def test_cancelled_moved_to_library(self, json_store, fake_amro_cards, fake_entity_query,
+    def test_cancelled_moved_to_library(self, json_store, fake_amro_cards, fake_eo_query,
                                         monkeypatch):
         """人工确认作废（mark_cancelled）→ 同 id 保留主库，承接元数据，报告照旧。"""
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
@@ -81,7 +83,7 @@ class TestFullVersionCheck:
                            reminder_type="重点提醒")
         json_store.update(r["id"], write_date="2026-01-01", tools_confirmed=True)
         rep = _run(amro_sync.full_version_check(json_store, None, {},
-                                                fetch=fake_amro_cards, query=fake_entity_query))
+                                                fetch=fake_amro_cards, query=fake_eo_query))
         # 模拟人工确认：在报告中确认第一张待作废卡
         for item in rep["cancelled"]:
             card = json_store.find_by_code(item["task_code"])
@@ -98,7 +100,7 @@ class TestFullVersionCheck:
         assert card["card_ok"] is False                  # 恢复后待复核语义：作废卡 card_ok 置 False
         assert rep["cancelled"][0]["task_code"] == "EOJC-A320-57-2025-002-B"   # 报告照旧
 
-    def test_checked_count_excludes_dp(self, json_store, fake_amro_cards, fake_entity_query,
+    def test_checked_count_excludes_dp(self, json_store, fake_amro_cards, fake_eo_query,
                                        monkeypatch):
         """checked = 参与比对的非 DP 卡数（DP 跳过不计数）；不再调用 EOJC 深分页。"""
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
@@ -113,7 +115,7 @@ class TestFullVersionCheck:
             return await fake_amro_cards(client, cookies, plugin, base_form, **kw)
 
         rep = _run(amro_sync.full_version_check(json_store, None, {}, fetch=fetch,
-                                                query=fake_entity_query))
+                                                query=fake_eo_query))
         assert rep["checked"] == 2
         assert rep["skipped_dp"] == 1 and rep["skipped_other"] == 0
         assert "TD_JC_ALL_EOJC_LIST" not in plugins   # EOJC 深分页已根除
@@ -296,19 +298,17 @@ class TestCheckCardsAgainstAmro:
 
         async def query(client, cookies, plugin, form, **kw):
             calls.append((plugin, dict(form)))
-            if plugin == "TD_JC_ALL_EOJC_LIST":
-                return {"code": 200, "data": []}   # EOJC 列表按卡号查无
-            return {"code": 200, "data": {}}       # 实体兜底：查无 → 作废
+            return {"code": 200, "data": []}   # EO 已发布清单按卡号查无
 
         rep = _run(amro_sync.check_cards_against_amro(
             json_store, None, {}, ["DP1000000739", "EOJC-A320-57-2025-002-B"], query=query))
-        # DP 不发任何查询；EO 先走 EOJC 列表（带 A320 机队 + jcNo），查无再回退实体
-        assert [p for p, _ in calls] == ["TD_JC_ALL_EOJC_LIST", "TD_JC_ALL_GET_ENTITY_BY_JCNO"]
-        list_form = calls[0][1]
-        assert list_form["jcNo"] == "EOJC-A320-57-2025-002-B"
-        assert list_form["fleet"] == "A320"
-        assert list_form["status"] == "ISSUED" and list_form["jcStatus"] == "Y"
-        assert all("DP1000000739" not in str(f) for _, f in calls)
+        # DP 不发任何查询；EO 只走 EOJC 列表按卡号查（先机队/已发布过滤）；查无 → 待确认作废候选
+        assert [p for p, _ in calls] == ["TD_JC_ALL_EOJC_LIST"]
+        f = calls[0][1]
+        assert f["jcNo"] == "EOJC-A320-57-2025-002-B"
+        assert f["fleet"] == "A320"
+        assert f["status"] == "ISSUED" and f["jcStatus"] == "Y"
+        assert all("DP1000000739" not in str(x) for _, x in calls)
         assert [c["task_code"] for c in rep["cancelled"]] == ["EOJC-A320-57-2025-002-B"]
         assert all(c["task_code"] != "DP1000000739"
                    for c in rep["revised"] + rep["cancelled"])
@@ -320,11 +320,11 @@ class TestCheckCardsAgainstAmro:
         json_store.update(r_csca["id"], write_date="2026-07-01 09:00:00")
         json_store.add("EOJC-A320-57-2025-002-B", "旧卡", "机体", "EO", "")
 
-        async def query(client, cookies, plugin, form, **kw):   # EO 卡逐条直查
-            if form.get("jcno") == "EOJC-A320-99-2026-999-Z":
-                return {"code": 200, "data": {"JC_NO": "EOJC-A320-99-2026-999-Z",
-                                              "WRITE_DATE": "2026-07-20 08:00:00"}}
-            return {"code": 200, "data": {}}   # 57-2025-002-B 查无 → 作废
+        async def query(client, cookies, plugin, form, **kw):   # EO 列表按卡号查
+            if form.get("jcNo") == "EOJC-A320-99-2026-999-Z":
+                return {"code": 200, "data": [{"JC_NO": "EOJC-A320-99-2026-999-Z",
+                                               "WRITE_DATE": "2026-07-20 08:00:00"}]}
+            return {"code": 200, "data": []}   # 57-2025-002-B 已发布清单查无 → 待确认作废候选
 
         rep = _run(amro_sync.check_cards_against_amro(
             json_store, None, {},
@@ -346,7 +346,7 @@ class TestCheckCardsAgainstAmro:
         json_store.add("EOJC-A320-57-2025-002-B", "旧卡", "机体", "EO", "")
 
         async def query(client, cookies, plugin, form, **kw):
-            return {"code": 200, "data": {}}   # 查无 → 待人工确认
+            return {"code": 200, "data": []}   # EO 已发布清单查无 → 待人工确认
 
         rep = _run(amro_sync.check_cards_against_amro(
             json_store, None, {}, ["EOJC-A320-57-2025-002-B", "DP1000000739"],
@@ -394,7 +394,7 @@ class TestVersionSummaryText:
         assert amro_sync._unchecked_note(0, 0, 0, 2) == "未检查 2 张（已作废 2 张）"
 
     def test_full_check_skipped_classification(self, json_store, fake_amro_cards,
-                                                fake_entity_query, monkeypatch):
+                                                fake_eo_query, monkeypatch):
         """全量未检查分类：DP 项目与其他工卡（非四家族前缀）分别计数。"""
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
         monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
@@ -403,13 +403,13 @@ class TestVersionSummaryText:
         json_store.add("NRC-A320-001", "非家族卡", "特检", "", "")
         rep = _run(amro_sync.full_version_check(json_store, None, {},
                                                 fetch=fake_amro_cards,
-                                                query=fake_entity_query))
+                                                query=fake_eo_query))
         assert rep["checked"] == 1
         assert rep["skipped_dp"] == 1 and rep["skipped_other"] == 1
         assert rep["skipped_total"] == 2
 
     def test_package_check_skipped_classification(self, json_store, fake_amro_cards,
-                                                   fake_entity_query, monkeypatch):
+                                                   fake_eo_query, monkeypatch):
         """逐包未检查四分类：DP / 其他 / 未录入主库 / 已作废；checked=实际比对数。"""
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
         monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
@@ -420,7 +420,7 @@ class TestVersionSummaryText:
                  "NRC-A320-001", "EOJC-A320-31-2026-007-A",   # EO 在库外 → 未录入主库
                  "CSCA320-777777-01-1-X"]                      # 库内已作废 → 已作废
         rep = _run(amro_sync.check_cards_against_amro(
-            json_store, None, {}, codes, fetch=fake_amro_cards, query=fake_entity_query))
+            json_store, None, {}, codes, fetch=fake_amro_cards, query=fake_eo_query))
         assert rep["checked"] == 1
         assert rep["skipped_dp"] == 1 and rep["skipped_other"] == 1
         assert rep["skipped_not_in_store"] == 1
@@ -478,11 +478,11 @@ class TestVersionPullSplit:
         assert called == ["TD_JC_SMJC_LIST"]
         assert len(rep["revised"]) == 1
 
-    def test_eo_package_uses_eojc_list_filtered_by_jcno(self, json_store, monkeypatch):
-        """含 EO 卡 → SMJC 全量拉 + EO 走 EOJC 列表端点按卡号过滤（带改版字段），不再走实体。
+    def test_eo_package_queries_eojc_list_with_filters(self, json_store, monkeypatch):
+        """含 EO 卡 → 只走 EOJC 列表按卡号查：先 fleet=A320、再 status=ISSUED(+jcStatus=Y)、再 jcNo。
 
-        逐卡实体不返回 SUPPLE_INFO/REV_REASON；EOJC 列表带这两字段且支持 jcNo 服务端过滤。
-        必须同时带 fleet=A320 / status=ISSUED / jcStatus=Y，并精确匹配 JC_NO（排除 ARCHIVED 脏行）。
+        正常返回恰好 1 条有效记录（带 SUPPLE_INFO/REV_REASON）→ 用它比对；
+        不回退实体、不按状态自行挑行。
         """
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
         monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
@@ -498,25 +498,21 @@ class TestVersionPullSplit:
 
         async def query(client, cookies, plugin, form, **kw):
             queried.append((plugin, dict(form)))
-            if plugin == "TD_JC_ALL_EOJC_LIST":
-                # 模拟模糊命中：别的卡 + 同卡号的 ARCHIVED 脏行 + 当前 ISSUED 行
-                return {"code": 200, "data": [
-                    {"JC_NO": "EOJC-A320-31-2026-007-B", "STATUS": "ISSUED",
-                     "WRITE_DATE": "2020-01-01 00:00:00", "SUPPLE_INFO": "别的卡"},
-                    {"JC_NO": "EOJC-A320-31-2026-007-A", "STATUS": "ARCHIVED",
-                     "WRITE_DATE": "2025-01-01 00:00:00", "SUPPLE_INFO": "旧版脏值"},
-                    {"JC_NO": "EOJC-A320-31-2026-007-A", "STATUS": "ISSUED",
-                     "WRITE_DATE": "2026-07-15 14:00:00",
-                     "SUPPLE_INFO": "补充信息：优化步骤", "REV_REASON": "EO改版"},
-                ]}
-            return {"code": 200, "data": {}}
+            assert plugin == "TD_JC_ALL_EOJC_LIST"
+            # 模糊命中一条别的卡；精确匹配该卡后只剩 1 条有效记录
+            return {"code": 200, "data": [
+                {"JC_NO": "EOJC-A320-31-2026-007-B", "WRITE_DATE": "2020-01-01 00:00:00",
+                 "SUPPLE_INFO": "别的卡"},
+                {"JC_NO": "EOJC-A320-31-2026-007-A", "WRITE_DATE": "2026-07-15 14:00:00",
+                 "SUPPLE_INFO": "补充信息：优化步骤", "REV_REASON": "EO改版"},
+            ]}
 
         rep = _run(amro_sync.check_cards_against_amro(
             json_store, None, {},
             ["CSCA320-256652-01-1-X", "EOJC-A320-31-2026-007-A"],
             fetch=fetch, query=query))
         assert [p for p, _ in fetched] == ["TD_JC_SMJC_LIST"]          # 无 EOJC 全量拉取
-        assert [p for p, _ in queried] == ["TD_JC_ALL_EOJC_LIST"]     # EO 不再走实体接口
+        assert [p for p, _ in queried] == ["TD_JC_ALL_EOJC_LIST"]     # EO 只走列表按卡号查
         form = queried[0][1]
         assert form["jcNo"] == "EOJC-A320-31-2026-007-A"
         assert form["fleet"] == "A320"
@@ -524,7 +520,7 @@ class TestVersionPullSplit:
         assert [r["task_code"] for r in rep["revised"]] == ["EOJC-A320-31-2026-007-A"]
         rev = rep["revised"][0]
         assert rev["revision_reason"] == "EO改版"
-        assert rev["revision_content"] == "补充信息：优化步骤"          # 取自 ISSUED 行，而非 ARCHIVED 脏值
+        assert rev["revision_content"] == "补充信息：优化步骤"
         assert rev["old_wd"] == "2026-07-01 09:00:00"
         assert rev["new_wd"] == "2026-07-15 14:00:00"
         card = json_store.find_by_code("EOJC-A320-31-2026-007-A")
@@ -532,23 +528,140 @@ class TestVersionPullSplit:
         assert card["revision_reason"] == "EO改版"
         assert card["revision_content"] == "补充信息：优化步骤"
 
-    def test_eo_list_miss_falls_back_to_entity(self, json_store):
-        """EOJC 列表按卡号查无 → 回退实体接口，不误判查无/作废。"""
+    def test_eo_not_found_is_cancelled_candidate_without_fallback(self, json_store):
+        """EO 已发布清单按卡号查无（0 条）→ 进待确认作废；不再回退实体接口。"""
         r_eo = json_store.add("EOJC-A320-31-2026-008-A", "卡", "电子", "EO")
         json_store.update(r_eo["id"], write_date="2026-07-01")
         calls = []
 
         async def query(client, cookies, plugin, form, **kw):
             calls.append(plugin)
-            if plugin == "TD_JC_ALL_EOJC_LIST":
-                return {"code": 200, "data": []}
-            return {"code": 200, "data": {"JC_NO": "EOJC-A320-31-2026-008-A",
-                                           "WRITE_DATE": "2026-07-01 00:00:00"}}
+            return {"code": 200, "data": []}
 
         rep = _run(amro_sync.check_cards_against_amro(
             json_store, None, {}, ["EOJC-A320-31-2026-008-A"], query=query))
-        assert calls == ["TD_JC_ALL_EOJC_LIST", "TD_JC_ALL_GET_ENTITY_BY_JCNO"]
-        assert rep["revised"] == [] and rep["cancelled"] == []
+        assert calls == ["TD_JC_ALL_EOJC_LIST"]      # 不再调用实体接口
+        assert [c["task_code"] for c in rep["cancelled"]] == ["EOJC-A320-31-2026-008-A"]
+        assert rep["revised"] == []
+        # 待人工确认作废：不自动作废
+        assert json_store.find_by_code("EOJC-A320-31-2026-008-A")["cancelled"] is False
+
+
+class TestStrictFailures:
+    """正常流程失败一律整体失败（VersionCheckError）：不换源、不写库、不取近似数据。"""
+
+    def _prep_cards(self, json_store):
+        cards = {}
+        for code, cat, wd in (("CSCA320-256652-01-1-X", "电子", "2026-07-01 09:00:00"),
+                              ("EOJC-A320-31-2026-009-A", "电子", "2026-07-01 09:00:00")):
+            c = json_store.add(code, "卡", cat, "RST")
+            json_store.update(c["id"], write_date=wd, revision_reason="旧原因", revision_content="旧内容")
+            cards[code] = c
+        return cards
+
+    def _assert_unchanged(self, json_store, cards):
+        for code in cards:
+            now = json_store.find_by_code(code)
+            assert now["write_date"] == "2026-07-01 09:00:00"
+            assert now["revision_reason"] == "旧原因" and now["revision_content"] == "旧内容"
+            assert now.get("cancelled") is False
+
+    def test_eo_query_error_raises_and_no_fallback(self, json_store):
+        cards = self._prep_cards(json_store)
+        calls = []
+
+        async def query(client, cookies, plugin, form, **kw):
+            calls.append(plugin)
+            raise RuntimeError("AMRO 接口 code=500, msg=boom")
+
+        with pytest.raises(amro_sync.VersionCheckError) as exc:
+            _run(amro_sync.check_cards_against_amro(
+                json_store, None, {}, ["EOJC-A320-31-2026-009-A"], query=query))
+        msg = str(exc.value)
+        assert "EOJC-A320-31-2026-009-A" in msg and "TD_JC_ALL_EOJC_LIST" in msg
+        assert "未更新任何工卡" in msg and "未生成改版清单" in msg
+        assert calls == ["TD_JC_ALL_EOJC_LIST"]       # 不回退实体、不追加任何查询
+        self._assert_unchanged(json_store, cards)
+
+    def test_eo_multiple_rows_raises(self, json_store):
+        self._prep_cards(json_store)
+
+        async def query(client, cookies, plugin, form, **kw):
+            return {"code": 200, "data": [
+                {"JC_NO": "EOJC-A320-31-2026-009-A", "WRITE_DATE": "2026-08-01 09:00:00"},
+                {"JC_NO": "EOJC-A320-31-2026-009-A", "WRITE_DATE": "2026-08-02 09:00:00"},
+            ]}
+
+        with pytest.raises(amro_sync.VersionCheckError) as exc:
+            _run(amro_sync.check_cards_against_amro(
+                json_store, None, {}, ["EOJC-A320-31-2026-009-A"], query=query))
+        assert "返回 2 条（预期 1 条）" in str(exc.value)
+
+    def test_eo_bad_payload_raises(self, json_store):
+        self._prep_cards(json_store)
+
+        async def query(client, cookies, plugin, form, **kw):
+            return {"code": 200, "data": {"JC_NO": "EOJC-A320-31-2026-009-A"}}   # 不是列表
+
+        with pytest.raises(amro_sync.VersionCheckError) as exc:
+            _run(amro_sync.check_cards_against_amro(
+                json_store, None, {}, ["EOJC-A320-31-2026-009-A"], query=query))
+        assert "返回结构异常" in str(exc.value)
+
+    def test_full_pull_failure_raises_for_each_family(self, json_store, monkeypatch):
+        monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
+        monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
+        for code, plugin, stage in (
+            ("CSCA320-256652-01-1-X", "TD_JC_SMJC_LIST", "拉取定检工卡清单"),
+            ("FLA-A320-1001-1", "TD_JC_NRCJC_LIST", "拉取飞机维护工卡清单"),
+            ("QECJC-A320-1001-1", "TD_JC_ALL_QECJC_LIST", "拉取 QEC/ER 工卡清单"),
+        ):
+            store = json_store
+            c = store.add(code, "卡", "电子", "X")
+            store.update(c["id"], write_date="2026-07-01 09:00:00",
+                         revision_reason="旧原因", revision_content="旧内容")
+            calls = []
+
+            async def fetch(client, cookies, p, base_form, _calls=calls, **kw):
+                _calls.append((p, dict(base_form)))
+                raise RuntimeError("AMRO 全量拉取失败（瞬态）")
+
+            async def query(client, cookies, p, form, **kw):
+                raise AssertionError("不应调用逐卡/实体接口")
+
+            with pytest.raises(amro_sync.VersionCheckError) as exc:
+                _run(amro_sync.check_cards_against_amro(
+                    store, None, {}, [code], fetch=fetch, query=query))
+            msg = str(exc.value)
+            assert stage in msg and plugin in msg and "未更新任何工卡" in msg
+            forms = calls[0][1]
+            assert forms["fleet"] == "A320" and forms["status"] == "ISSUED"
+            now = store.find_by_code(code)
+            assert now["write_date"] == "2026-07-01 09:00:00"
+            assert now["revision_reason"] == "旧原因" and now["revision_content"] == "旧内容"
+            assert now["cancelled"] is False
+
+    def test_missing_write_date_raises(self, json_store):
+        self._prep_cards(json_store)
+
+        async def query(client, cookies, plugin, form, **kw):
+            return {"code": 200, "data": [{"JC_NO": "EOJC-A320-31-2026-009-A",
+                                           "WRITE_DATE": "", "SUPPLE_INFO": "x"}]}
+
+        with pytest.raises(amro_sync.VersionCheckError) as exc:
+            _run(amro_sync.check_cards_against_amro(
+                json_store, None, {}, ["EOJC-A320-31-2026-009-A"], query=query))
+        assert "WRITE_DATE" in str(exc.value) and "EOJC-A320-31-2026-009-A" in str(exc.value)
+
+    def test_session_expired_is_not_swallowed(self, json_store):
+        self._prep_cards(json_store)
+
+        async def query(client, cookies, plugin, form, **kw):
+            raise amro_sync.amro.AmroSessionExpired("登录已失效（可能被其他登录挤掉）")
+
+        with pytest.raises(amro_sync.amro.AmroSessionExpired):
+            _run(amro_sync.check_cards_against_amro(
+                json_store, None, {}, ["EOJC-A320-31-2026-009-A"], query=query))
 
 
 class TestFamilyOf:
@@ -640,35 +753,32 @@ class TestCollectFourFamilies:
         assert queried == []   # 不逐卡
         assert [r["task_code"] for r in rep["revised"]] == ["FLA-A320-1001-1"]
 
-    def test_fla_falls_back_to_per_card_when_whitelist_excludes_it(self, json_store, monkeypatch):
-        """防御性：若 FLA 端点不在白名单，回退逐卡直查；不调用未确认全量端点。"""
+    def test_fla_whitelist_missing_raises(self, json_store, monkeypatch):
+        """FLA 端点未在只读白名单（配置错误）→ 整体失败；不再静默逐卡、不调用实体。"""
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
         monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
         monkeypatch.setattr(amro_sync.amro, "READONLY_PLUGINS",
                             amro_sync.amro.READONLY_PLUGINS - {"TD_JC_NRCJC_LIST"})
         r = json_store.add("FLA-A320-1001-1", "卡", "机体", "FLA", "")
         json_store.update(r["id"], write_date="2026-07-01 09:00:00")
-        fetched, queried = [], []
+        queried = []
 
         async def fetch(client, cookies, plugin, base_form, **kw):
-            fetched.append(plugin)
-            return []
+            raise ValueError(f"端点 {plugin} 不在只读白名单，禁止调用")
 
         async def query(client, cookies, plugin, form, **kw):
-            queried.append((plugin, dict(form)))
-            if form.get("jcno") == "FLA-A320-1001-1":
-                return {"code": 200, "data": {"JC_NO": "FLA-A320-1001-1",
-                                              "WRITE_DATE": "2026-08-01 09:00:00"}}
+            queried.append(plugin)
             return {"code": 200, "data": {}}
 
-        rep = _run(amro_sync.check_cards_against_amro(
-            json_store, None, {}, ["FLA-A320-1001-1"], fetch=fetch, query=query))
-        assert "TD_JC_NRCJC_LIST" not in fetched   # 未确认端点不被调用
-        assert queried == [("TD_JC_ALL_GET_ENTITY_BY_JCNO", {"jcno": "FLA-A320-1001-1"})]
-        assert [r["task_code"] for r in rep["revised"]] == ["FLA-A320-1001-1"]
+        with pytest.raises(amro_sync.VersionCheckError) as exc:
+            _run(amro_sync.check_cards_against_amro(
+                json_store, None, {}, ["FLA-A320-1001-1"], fetch=fetch, query=query))
+        assert "拉取飞机维护工卡清单" in str(exc.value)
+        assert queried == []      # 不逐卡、不查实体
+        assert json_store.find_by_code("FLA-A320-1001-1")["write_date"] == "2026-07-01 09:00:00"
 
-    def test_qec_full_pull_failure_falls_back_per_card(self, json_store, monkeypatch):
-        """QEC/ER 全量拉取失败 → 回退逐卡直查，避免误判作废。"""
+    def test_qec_full_pull_failure_raises_and_keeps_store(self, json_store, monkeypatch):
+        """QEC/ER 全量拉取失败 → 整体失败（VersionCheckError），不逐卡、不改库。"""
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
         monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
         r = json_store.add("QECJC-A320-1001-1", "卡", "机体", "QEC", "")
@@ -676,21 +786,20 @@ class TestCollectFourFamilies:
         fetched, queried = [], []
 
         async def fetch(client, cookies, plugin, base_form, **kw):
-            fetched.append(plugin)
+            fetched.append((plugin, dict(base_form)))
             raise RuntimeError("AMRO 全量拉取失败（瞬态）")
 
         async def query(client, cookies, plugin, form, **kw):
-            queried.append((plugin, dict(form)))
-            if form.get("jcno") == "QECJC-A320-1001-1":
-                return {"code": 200, "data": {"JC_NO": "QECJC-A320-1001-1",
-                                              "WRITE_DATE": "2026-08-01 09:00:00"}}
-            return {"code": 200, "data": {}}
+            queried.append(plugin)
+            return {"code": 200, "data": []}
 
-        rep = _run(amro_sync.check_cards_against_amro(
-            json_store, None, {}, ["QECJC-A320-1001-1"], fetch=fetch, query=query))
-        assert "TD_JC_ALL_QECJC_LIST" in fetched
-        assert queried == [("TD_JC_ALL_GET_ENTITY_BY_JCNO", {"jcno": "QECJC-A320-1001-1"})]
-        assert [r["task_code"] for r in rep["revised"]] == ["QECJC-A320-1001-1"]
+        with pytest.raises(amro_sync.VersionCheckError) as exc:
+            _run(amro_sync.check_cards_against_amro(
+                json_store, None, {}, ["QECJC-A320-1001-1"], fetch=fetch, query=query))
+        assert "拉取 QEC/ER 工卡清单" in str(exc.value)
+        assert [p for p, _ in fetched] == ["TD_JC_ALL_QECJC_LIST"]
+        assert queried == []                    # 不逐卡、不查实体
+        assert json_store.find_by_code("QECJC-A320-1001-1")["write_date"] == "2026-07-01 09:00:00"
 
     def test_out_of_scope_skipped_not_cancelled(self, json_store, monkeypatch):
         """非四家族卡（如 NRC/航线）全库检查跳过：不查、不误报作废、保留在主库。"""
@@ -748,6 +857,11 @@ class TestRevisionFields:
         assert f("CSCA320-1", {"HIGHLIGHT": None, "REV_REASON": "   "}) == ("", "")
         assert f("EOJC-1", {}) == ("", "")
         assert f("CSCA320-1", None) == ("", "")
+        # 严格单字段：不跨族借字段（CSC/FLA 不取 SUPPLE_INFO；EO/QEC 不取 HIGHLIGHT）
+        assert f("CSCA320-1", {"HIGHLIGHT": "", "SUPPLE_INFO": "别的字段"}) == ("", "")
+        assert f("FLA-A320-1", {"HIGHLIGHT": "", "SUPPLE_INFO": "别的字段"}) == ("", "")
+        assert f("EOJC-A320-1", {"HIGHLIGHT": "不该取", "SUPPLE_INFO": ""}) == ("", "")
+        assert f("QECJC-A320-1", {"HIGHLIGHT": "不该取", "SUPPLE_INFO": ""}) == ("", "")
 
     def test_rev_fields_inner_newline_and_crlf(self):
         reason, content = amro_sync._rev_fields(

@@ -6,7 +6,20 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.10.9] - Unreleased
+## [3.10.10] - Unreleased
+
+- **版本检查取数改为「唯一权威来源 + 统一过滤 + 失败即整体失败」，删除全部回退/换源**：
+  - 所有工卡查询统一过滤：**先 `fleet=A320` 机队过滤，再 `status=ISSUED`（发布状态=已发布）+ `jcStatus=Y`（有效，页面隐藏域）**。FLA（`TD_JC_NRCJC_LIST`）与 QEC/ER（`TD_JC_ALL_QECJC_LIST`）原先只带 fleet，本次补上已发布过滤（实测 2026-12-18：NRCJC 8526→358、QECJC 857→59；SMJC 687；EO 按卡号 1 条）
+  - 定检 CSC=`TD_JC_SMJC_LIST` 全量、飞机维护 FLA=`TD_JC_NRCJC_LIST` 全量、QEC/ER=`TD_JC_ALL_QECJC_LIST` 全量、EO=`TD_JC_ALL_EOJC_LIST` 按卡号过滤（`fleet=A320`→`status=ISSUED`→`jcNo`），四族各自唯一来源
+  - **删除所有回退**：移除 `_fallback_per_card` / `_fallback_list_then_entity` / `_get_smjc_row_by_list`；版本检查不再调用实体接口 `TD_JC_ALL_GET_ENTITY_BY_JCNO`（其实体对 EO/CSC 不返回改版字段，回退会把改版原因/修订内容当空写回，甚至清空已同步值）；删除全量失败 `except → 逐卡` 吞异常分支、FLA 白名单缺失静默逐卡分支
+  - 新增 `VersionCheckError`：任一查询异常/结构异常/分页未拉全/EO 返回多条/AMRO 行 `WRITE_DATE` 为空 → 整体失败并中止（**不写库、不出改版清单、不写成功摘要**）；错误文案含阶段、接口、卡号、原因，并明确「未更新任何工卡、未生成改版清单」。`AmroSessionExpired` 原样透传
+  - EO 按卡号查询：不再按 ARCHIVED/ISSUED 自行挑行（服务端已发布过滤后正常恰好 1 条有效记录）；0 条 → 已发布清单查无（待人工确认作废）；≥2 条或 `data` 非列表 → 整体失败，不取第一条
+  - `_rev_fields` 严格按家族取唯一字段（CSC/FLA=`HIGHLIGHT`、EO/QEC=`SUPPLE_INFO`、原因统一 `REV_REASON`），去掉跨族字段借值；缺 `WRITE_DATE` 不再静默 `skip`
+- **`fetch_all_pages` 完整性校验**（`connectors/amro.py`）：新增 `AmroFetchIncomplete`；`total>0` 却提前空页或耗尽 `max_pages` 仍未取满、`total==0` 却耗尽 `max_pages` 一律抛错，绝不返回部分行当全量（避免缺卡被误判查无作废，飞机同步/工作包导入同样受益）
+- **逐包版本检查失败持久化**：失败时也写 `last_query_package_version.json`（`data.error`）；上传页刷新后常驻红色提示「上次检查工卡版本失败：…」，不再只有短暂 toast
+- test: 新增/重写 53 项版本测试 + 4 项分页完整性测试 + 逐包失败持久化/页面提示集成测试（共 1038 项 + e2e 17 项通过）；用真实 AMRO 会话实测四族过滤与字段（`fleet+status+jcStatus` 组合、EO 按卡号唯一记录、临时库端到端 `check_cards_against_amro` + 改版清单生成）
+
+## [3.10.9] - 2026-12-18
 
 - feat: 工卡版本检查新增采集 **改版原因 + 修订内容**，随《工卡改版清单》输出；四类工卡字段来源不同（2026-12-18 实测）：
   - 定检 CSC `TD_JC_SMJC_LIST`：修订内容=`HIGHLIGHT`（列名「修订内容」），改版原因=`REV_REASON`
