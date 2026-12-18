@@ -145,6 +145,11 @@
         h += field('所属工卡组', d.set_name);
         h += '<div class="mb-3"><label class="form-label small">编写日期</label><div>'
             + ((escapeHtml(d.write_date) || '').slice(0, 10) || '—') + '</div></div>';
+        // 改版原因 / 修订内容：由 AMRO 工卡版本检查同步（只读展示；空值显示 —）
+        h += '<div class="mb-3"><label class="form-label small">改版原因</label>'
+            + '<div style="white-space:pre-wrap">' + (escapeHtml(d.revision_reason) || '—') + '</div></div>';
+        h += '<div class="mb-3"><label class="form-label small">修订内容</label>'
+            + '<div style="white-space:pre-wrap">' + (escapeHtml(d.revision_content) || '—') + '</div></div>';
 
         h += '<div class="mb-3"><label class="form-label small fw-bold">&#x1F514; 提醒类型</label><div>'
             + (escapeHtml(d.reminder_type) || '无') + '</div>'

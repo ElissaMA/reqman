@@ -116,6 +116,9 @@ class JsonStoreCore:
             "cancelled": False, "cancelled_at": "", "cancel_source": "", "set_name": "",
             # 参考手册网页地址：[{url, label}]，供本地工具爬取导出 PDF
             "manuals": [],
+            # 改版信息（由 AMRO 工卡版本检查同步，只读展示）：
+            # 改版原因 ← REV_REASON；修订内容 ← HIGHLIGHT（定检/维护）或 SUPPLE_INFO（EO/QEC）
+            "revision_reason": "", "revision_content": "",
         },
         "set": {
             "id": None, "name": "", "description": "", "category": "机体",
@@ -135,7 +138,7 @@ class JsonStoreCore:
     _CARD_FIELDS: ClassVar[list] = ["task_code", "task_name", "category", "task_type", "remark",
                     "tools", "materials", "tools_confirmed", "materials_confirmed",
                     "set_id", "reminder_type", "card_ok", "reminder_confirmed", "write_date",
-                    "manuals"]
+                    "manuals", "revision_reason", "revision_content"]
     _SET_FIELDS: ClassVar[list] = ["name", "description", "category", "tools", "materials",
                    "tools_confirmed", "materials_confirmed",
                    "reminder_type", "card_ok", "reminder_confirmed", "manuals"]

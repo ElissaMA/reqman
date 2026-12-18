@@ -127,7 +127,7 @@ class CardStore(JsonStoreCore):
                         "task_type", "remark", "tools", "materials",
                         "set_id", "tools_confirmed", "materials_confirmed",
                         "reminder_type", "card_ok", "reminder_confirmed", "write_date",
-                        "manuals"):
+                        "manuals", "revision_reason", "revision_content"):
                 if key in kwargs:
                     card[key] = kwargs[key]
 
@@ -172,7 +172,8 @@ class CardStore(JsonStoreCore):
                 for key in ("task_code", "task_name", "category", "task_type", "remark",
                             "tools", "materials", "set_id", "tools_confirmed",
                             "materials_confirmed", "reminder_type", "card_ok",
-                            "reminder_confirmed", "write_date"):
+                            "reminder_confirmed", "write_date",
+                            "revision_reason", "revision_content"):
                     if key in fields:
                         card[key] = fields[key]
                 if touch:

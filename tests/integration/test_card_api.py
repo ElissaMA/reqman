@@ -47,6 +47,28 @@ class TestListCards:
 class TestCardDetail:
     """工卡详情接口测试"""
 
+    def test_revision_fields_exposed_in_detail(self, prefilled_client, store):
+        """改版原因/修订内容随 /card/<id> 返回；未同步过的卡默认空串。"""
+        card = store.find_by_code("ENG-001")
+        store.update(card["id"], revision_reason="手册升版", revision_content="修订步骤A")
+        data = prefilled_client.get(f"/card/{card['id']}").get_json()["data"]
+        assert data["revision_reason"] == "手册升版"
+        assert data["revision_content"] == "修订步骤A"
+
+        other = store.find_by_code("ENG-002")
+        d2 = prefilled_client.get(f"/card/{other['id']}").get_json()["data"]
+        assert d2["revision_reason"] == "" and d2["revision_content"] == ""
+
+    def test_revision_fields_survive_other_field_update(self, prefilled_client, store):
+        """普通编辑/批量更新其它字段不得清掉改版原因/修订内容。"""
+        card = store.find_by_code("ENG-001")
+        store.update(card["id"], revision_reason="手册升版", revision_content="修订步骤A")
+        store.bulk_update({card["id"]: {"write_date": "2026-08-01"}}, log=False, touch=False)
+        data = prefilled_client.get(f"/card/{card['id']}").get_json()["data"]
+        assert data["write_date"] == "2026-08-01"
+        assert data["revision_reason"] == "手册升版"
+        assert data["revision_content"] == "修订步骤A"
+
     def test_reference_search_by_code_and_name(self, prefilled_client):
         for query in ("ENG-001", "发动机检查"):
             resp = prefilled_client.get(f"/card/reference-search?q={query}")

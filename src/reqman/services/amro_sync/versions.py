@@ -44,6 +44,37 @@ def _wd(row: dict | None) -> str:
     return str((row or {}).get("WRITE_DATE", "")).strip()
 
 
+def _clean_text(v) -> str:
+    """改版类文本清洗：None → ''，\\r\\n/\\r → \\n，去首尾空白。"""
+    if v is None:
+        return ""
+    return str(v).replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+# 四族工卡「修订内容」来源字段不同（2026-12-18 实测）：
+#   定检 CSC / 飞机维护 FLA → HIGHLIGHT（页面列名「修订内容」）
+#   EO / QEC-ER             → SUPPLE_INFO（EO 页「补充信息」；QEC/ER 页「修订记录」）
+# 改版原因四族统一为 REV_REASON。
+_REV_CONTENT_FIELD = {"CSC": "HIGHLIGHT", "FLA": "HIGHLIGHT",
+                      "EO": "SUPPLE_INFO", "QEC": "SUPPLE_INFO"}
+
+
+def _rev_fields(code: str, row: dict | None) -> tuple[str, str]:
+    """从 AMRO 行取 (改版原因, 修订内容)，按工卡家族选字段并清洗；缺失为空串。"""
+    row = row or {}
+    fam = _family_of(code)
+    candidates = ("HIGHLIGHT", "SUPPLE_INFO")
+    preferred = _REV_CONTENT_FIELD.get(fam)
+    if preferred:
+        candidates = (preferred,) + tuple(c for c in candidates if c != preferred)
+    content = ""
+    for key in candidates:
+        value = _clean_text(row.get(key))
+        if value:
+            content = value
+            break
+    return _clean_text(row.get("REV_REASON")), content
+
 
 def _family_of(code: str) -> str:
     """工卡所属权威源家族：CSC=定检，FLA=飞机维护，EO=EO工卡，QEC=QEC/ER。
@@ -151,9 +182,11 @@ def build_version_report_excel(report: dict, title_label: str = "",
     模板（assets/check_template.xlsx）结构：行1 标题（A1:C1 合并）、行2 专业表头
     （A 电子 / B 发动机 / C 机体，深绿白字）、行3+ 数据区（已删飞机信息块与图例，
     每列预置绿底）。条目从行 3 起按专业列堆叠，同列先改版、再新增、最后作废——每个
-    条目单单元格三行：工卡号 / 工卡名称（黑字）/ 标记（按类型着色）。标记行：改版=旧→新、
-    新增=新增 <日期>、作废=作废。第三行配色：新增=红、改版=蓝、作废=黑（宋体 11），
-    保留每列原绿底；单元格显式 wrap_text，三行稳定显示。
+    条目单单元格五段：工卡号 / 工卡名称（黑字）/ 标记（按类型着色）/ 改版原因 / 修订内容。
+    标记行：改版=旧→新、新增=新增 <日期>、作废=作废；第 3 段配色：新增=红、改版=蓝、
+    作废=黑（宋体 11），第 4、5 段统一黑字。「改版原因：」「修订内容：」空值也输出空标签行；
+    这两行按当前列宽最多各占 2 个显示行（超出 42 字+…截断），保留原绿底 / 对齐 / wrap_text。
+    不按工卡组聚合（每张改版工卡一条）、不去重（文本相同也各自输出）。
     """
     from openpyxl.cell.rich_text import CellRichText, InlineFont, TextBlock
     from openpyxl.styles import Alignment
@@ -193,9 +226,23 @@ def build_version_report_excel(report: dict, title_label: str = "",
 
     # 列宽约 50.6 ≈ 24 个汉字/行，用于行高与内容行数估算
     CHARS_PER_LINE = 24
+    # 新增的「改版原因」「修订内容」两行按当前列宽最多各占 2 个显示行（形式上 5 段）
+    EXTRA_MAX_CHARS = CHARS_PER_LINE * 2
+    ELLIPSIS = "…"
 
     def _wrapped_lines(text: str) -> int:
         return max(1, -(-len(str(text or "")) // CHARS_PER_LINE))
+
+    def _extra_line(label: str, value) -> str:
+        """组装新增行，并按当前列宽限制为最多 2 个显示行（超出截断补 …）。
+
+        值内换行折叠为单空格（否则无法保证 2 行）；空值也保留「标签：」空值行。
+        """
+        text = " ".join(str(value or "").replace("\r\n", "\n").replace("\r", "\n").split())
+        room = EXTRA_MAX_CHARS - len(label)
+        if len(text) > room:
+            text = text[:room - 1].rstrip() + ELLIPSIS
+        return label + text
 
     def write_entries(rows: list[dict], *, color, with_dates: bool, prefix: str = "") -> None:
         for cat, items in _group_by_category(rows):
@@ -226,15 +273,23 @@ def build_version_report_excel(report: dict, title_label: str = "",
                 else:
                     mark = prefix or "作废"
                 if mark:
-                    seq.append(TextBlock(color, mark))
+                    seq.append(TextBlock(color, mark + "\n"))
+                # 第 4、5 段：改版原因 / 修订内容（空值也保留空标签行；最多各占 2 个显示行）
+                reason_line = _extra_line("改版原因：", it.get("revision_reason", ""))
+                content_line = _extra_line("修订内容：", it.get("revision_content", ""))
+                seq.append(TextBlock(BLACK, reason_line + "\n"))
+                seq.append(TextBlock(BLACK, content_line))
                 cell.value = CellRichText(*seq)
                 # 保留模板原有对齐，仅强制换行（不整体替换模板样式）
                 base = cell.alignment
                 cell.alignment = Alignment(horizontal=base.horizontal,
                                            vertical=base.vertical,
                                            wrap_text=True)
-                # 行高按实际内容行数：工卡号 + 名称 + 标记（长名称/长标记不裁切）
-                total_lines = _wrapped_lines(code) + _wrapped_lines(name) + _wrapped_lines(mark)
+                # 行高按实际内容行数：工卡号 + 名称 + 标记 + 改版原因 + 修订内容
+                # 名称长文本仍完整输出并自动换行（不截断）；新增两行已限 ≤2 行
+                total_lines = (_wrapped_lines(code) + _wrapped_lines(name)
+                               + _wrapped_lines(mark) + _wrapped_lines(reason_line)
+                               + _wrapped_lines(content_line))
                 ws.row_dimensions[cell.row].height = max(45, total_lines * 15)
 
     write_entries(report.get("revised", []), color=BLUE, with_dates=True)
@@ -443,14 +498,61 @@ async def _get_entity_by_jcno(client, cookies, jcno, *, query=None) -> dict | No
     return data if isinstance(data, dict) and data else None
 
 
+async def _get_list_row_by_jcno(client, cookies, plugin, code, *, query=None) -> dict | None:
+    """列表端点按卡号服务端过滤取精确行（带改版字段）→ row 或 None。
+
+    统一先带 fleet=AMRO_CARD_FLEET(A320) 机队过滤、再按工卡号查。
+    jcNo 是模糊过滤，可能命中别的卡或同卡号的历史版本，故要求 JC_NO 精确相等；
+    冻结状态过滤为 ISSUED + jcStatus=Y（当前发布版）。
+    """
+    query = query or amro.query_plugin
+    body = await query(client, cookies, plugin, {
+        "fleet": AMRO_CARD_FLEET, "jcNo": str(code),
+        "status": "ISSUED", "jcStatus": "Y", "rows": 20,
+    })
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, list):
+        return None
+    target = str(code).strip()
+    for r in data:
+        if not isinstance(r, dict) or str(r.get("JC_NO", "")).strip() != target:
+            continue
+        status = str(r.get("STATUS", "")).upper()
+        if not status or status == "ISSUED":
+            return r
+    return None
+
+
+async def _get_eojc_row_by_list(client, cookies, code, *, query=None) -> dict | None:
+    """EO 工卡按卡号走 EOJC 列表端点取当前版本行（带 SUPPLE_INFO / REV_REASON）。
+
+    逐卡实体 TD_JC_ALL_GET_ENTITY_BY_JCNO 不返回修订内容（EO 为 SUPPLE_INFO 补充信息）
+    与改版原因（REV_REASON）；TD_JC_ALL_EOJC_LIST 带这两个字段且支持 jcNo 服务端过滤
+    （实测 0.1~0.2s/次）。同卡号还可能有 STATUS=ARCHIVED 旧版（SUPPLE_INFO 是脏值），
+    故必须带 status=ISSUED 并精确匹配 JC_NO；查不到返回 None，由调用方回退实体接口。
+    """
+    return await _get_list_row_by_jcno(client, cookies, "TD_JC_ALL_EOJC_LIST", code, query=query)
+
+
+async def _get_smjc_row_by_list(client, cookies, code, *, query=None) -> dict | None:
+    """定检 CSC 工卡按卡号走 SMJC 列表端点取行（带 HIGHLIGHT / REV_REASON）。
+
+    用于 SMJC 全量拉取失败后的回退：逐卡实体同样缺改版字段，而列表端点支持
+    jcNo 服务端过滤（实测 0.2s/次）。
+    """
+    return await _get_list_row_by_jcno(client, cookies, "TD_JC_SMJC_LIST", code, query=query)
+
+
 
 async def _collect_card_versions(store, client, cookies, codes, *, fetch=None, query=None) -> dict[str, dict]:
     """按卡号收集 AMRO 版本行（实时四端点，全量/逐包两处共用）。
 
     定检 CSC* → SMJC 全量拉；飞机维护 FLA* → FLA 端点全量拉（未确认前回退逐卡）；
-    QEC/ER（QECJC*/ERJC*）→ EOJC 端点全量拉；EO（EOJC*）→ 仅对候选集存在的号逐卡直查；
-    非四家族 / DP 不进 versions。各端点均按 fleet=A320 服务端过滤。
-    任一全量拉取失败 → 该家族回退逐卡 _get_entity_by_jcno，避免误判作废。
+    QEC/ER（QECJC*/ERJC*）→ EOJC 端点全量拉；EO（EOJC*）→ 对候选集存在的号逐卡走
+    EOJC 列表端点按卡号过滤（带改版原因/修订内容；实体接口无这两字段）。
+    非四家族 / DP 不进 versions。各端点均先按 fleet=A320 机队过滤。
+    全量拉取失败 → 该家族回退逐卡：CSC 优先 SMJC 列表按卡号过滤（带改版字段），
+    再兜底实体 _get_entity_by_jcno；FLA/QEC 实体已带改版字段，直接逐卡实体。
     """
     wanted = {str(c).strip() for c in codes if str(c).strip()}
     fam: dict[str, set[str]] = {"CSC": set(), "FLA": set(), "QEC": set(), "EO": set()}
@@ -466,11 +568,21 @@ async def _collect_card_versions(store, client, cookies, codes, *, fetch=None, q
             if row is not None:
                 versions[code] = row
 
+    async def _fallback_list_then_entity(codes_in: set[str], list_lookup) -> None:
+        """列表端点按卡号过滤取行（带改版字段）；查不到再回退实体接口（不误判作废）。"""
+        for code in sorted(codes_in):
+            row = await list_lookup(code)
+            if row is None:
+                row = await _get_entity_by_jcno(client, cookies, code, query=query)
+            if row is not None:
+                versions[code] = row
+
     if fam["CSC"]:
         try:
             versions.update(await _pull_smjc_versions(client, cookies, fetch=fetch))
         except (httpx.HTTPError, ValueError, RuntimeError):
-            await _fallback_per_card(fam["CSC"])
+            await _fallback_list_then_entity(
+                fam["CSC"], lambda c: _get_smjc_row_by_list(client, cookies, c, query=query))
     if fam["FLA"]:
         # FLA 端点待实时只读探测确认后加入 amro.READONLY_PLUGINS；未确认前直走逐卡（不误判作废）。
         if AMRO_FLA_PLUGIN in getattr(amro, "READONLY_PLUGINS", frozenset()):
@@ -490,9 +602,40 @@ async def _collect_card_versions(store, client, cookies, codes, *, fetch=None, q
         except (httpx.HTTPError, ValueError, RuntimeError):
             await _fallback_per_card(fam["QEC"])
     if fam["EO"]:
-        await _fallback_per_card(fam["EO"])
+        await _fallback_list_then_entity(
+            fam["EO"], lambda c: _get_eojc_row_by_list(client, cookies, c, query=query))
     return versions
 
+
+
+def _apply_card_row(card: dict, row: dict | None) -> tuple[str, dict, dict]:
+    """对一张在范围内、未作废的卡，用 AMRO 行做版本判定并给出待写字段。
+
+    返回 (kind, updates, extra)：
+      kind: "revised" | "new_added" | "unchanged" | "skip"
+      updates: 写回卡片的字段（只含实际变化的）；未变更但改版文本需刷新时也非空
+      extra: 报告条目附带的 old_wd / new_wd / revision_reason / revision_content
+    比对规则沿用现状：WRITE_DATE 与 card.write_date 的日期部分不同即改版；
+    原库无编写日期 → 新增（不算改版）；AMRO 无日期 → skip（不动字段）。
+    """
+    code = str(card.get("task_code", "")).strip()
+    new_wd = _wd(row)
+    if not new_wd:
+        return "skip", {}, {}
+    old_wd = str(card.get("write_date", "")).strip()
+    reason, content = _rev_fields(code, row)
+    extra = {"old_wd": old_wd, "new_wd": new_wd,
+             "revision_reason": reason, "revision_content": content}
+    text_updates = {}
+    if card.get("revision_reason", "") != reason:
+        text_updates["revision_reason"] = reason
+    if card.get("revision_content", "") != content:
+        text_updates["revision_content"] = content
+    if not old_wd:
+        return "new_added", {"write_date": new_wd, **text_updates}, extra
+    if new_wd[:10] != old_wd[:10]:
+        return "revised", {"write_date": new_wd, **text_updates}, extra
+    return "unchanged", text_updates, extra
 
 
 async def full_version_check(store, client, cookies, *, fetch=None, query=None) -> dict:
@@ -527,21 +670,21 @@ async def full_version_check(store, client, cookies, *, fetch=None, query=None) 
                               "task_name": card.get("task_name", ""),
                               "category": card.get("category", "")})
             continue
-        new_wd = _wd(row)
-        old_wd = str(card.get("write_date", "")).strip()
-        if new_wd:
-            if not old_wd:   # 原库无编写日期 → 本次新增（不计入改版）
-                write_date_updates[card["id"]] = {"write_date": new_wd}
-                new_added.append({"task_code": code,
-                                  "task_name": card.get("task_name", ""),
-                                  "category": card.get("category", ""),
-                                  "old_wd": "", "new_wd": new_wd})
-            elif new_wd[:10] != old_wd[:10]:   # 按日期部分比对（界面 date 只存 YYYY-MM-DD）
-                write_date_updates[card["id"]] = {"write_date": new_wd}
-                revised.append({"task_code": code,
-                                "task_name": card.get("task_name", ""),
-                                "category": card.get("category", ""),
-                                "old_wd": old_wd, "new_wd": new_wd})
+        kind, updates, extra = _apply_card_row(card, row)
+        if kind == "skip":
+            continue
+        if kind in ("revised", "new_added"):
+            write_date_updates[card["id"]] = updates
+            entry = {"task_code": code,
+                     "task_name": card.get("task_name", ""),
+                     "category": card.get("category", ""),
+                     "old_wd": extra["old_wd"], "new_wd": extra["new_wd"],
+                     "revision_reason": extra["revision_reason"],
+                     "revision_content": extra["revision_content"]}
+            (revised if kind == "revised" else new_added).append(entry)
+        elif updates:
+            # 未变更：仅同步改版原因/修订内容（不改编写日期）
+            write_date_updates[card["id"]] = updates
     if write_date_updates:
         # 自动批量刷新：不写操作日志、不刷"新建/编辑时间"（变化以改版清单输出为准）
         store.bulk_update(write_date_updates, log=False, touch=False)
@@ -591,21 +734,21 @@ async def check_cards_against_amro(store, client, cookies, task_codes, *, fetch=
                               "task_name": card.get("task_name", ""),
                               "category": card.get("category", "")})
             continue
-        new_wd = _wd(row)
-        old_wd = str(card.get("write_date", "")).strip()
-        if new_wd:
-            if not old_wd:   # 原库无编写日期 → 本次新增（不计入改版）
-                write_date_updates[card["id"]] = {"write_date": new_wd}
-                new_added.append({"task_code": code,
-                                  "task_name": card.get("task_name", ""),
-                                  "category": card.get("category", ""),
-                                  "old_wd": "", "new_wd": new_wd})
-            elif new_wd[:10] != old_wd[:10]:   # 按日期部分比对（界面 date 只存 YYYY-MM-DD）
-                write_date_updates[card["id"]] = {"write_date": new_wd}
-                revised.append({"task_code": code,
-                                "task_name": card.get("task_name", ""),
-                                "category": card.get("category", ""),
-                                "old_wd": old_wd, "new_wd": new_wd})
+        kind, updates, extra = _apply_card_row(card, row)
+        if kind == "skip":
+            continue
+        if kind in ("revised", "new_added"):
+            write_date_updates[card["id"]] = updates
+            entry = {"task_code": code,
+                     "task_name": card.get("task_name", ""),
+                     "category": card.get("category", ""),
+                     "old_wd": extra["old_wd"], "new_wd": extra["new_wd"],
+                     "revision_reason": extra["revision_reason"],
+                     "revision_content": extra["revision_content"]}
+            (revised if kind == "revised" else new_added).append(entry)
+        elif updates:
+            # 未变更：仅同步改版原因/修订内容（不改编写日期）
+            write_date_updates[card["id"]] = updates
     if write_date_updates:
         # 自动批量刷新：不写操作日志、不刷"新建/编辑时间"（变化以改版清单输出为准）
         store.bulk_update(write_date_updates, log=False, touch=False)

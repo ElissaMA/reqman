@@ -63,6 +63,17 @@
                            value="{{ (card.write_date if card else '')[:10] }}">
                     </div>
                 </div>
+                {# 改版原因 / 修订内容：由 AMRO 版本检查同步，只读展示（不设 name、不参与提交） #}
+                <div class="row g-3 mt-1">
+                    <div class="col-md-6">
+                        <label class="form-label small" for="revisionReasonView">改版原因 <span class="text-muted">（AMRO 版本检查同步）</span></label>
+                        <textarea class="form-control form-control-sm" id="revisionReasonView" rows="1" placeholder="无" readonly>{{ card.revision_reason if card else '' }}</textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small" for="revisionContentView">修订内容 <span class="text-muted">（AMRO 版本检查同步）</span></label>
+                        <textarea class="form-control form-control-sm" id="revisionContentView" rows="1" placeholder="无" readonly>{{ card.revision_content if card else '' }}</textarea>
+                    </div>
+                </div>
             </section>
 
             <section class="form-section">

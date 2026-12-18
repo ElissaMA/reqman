@@ -172,7 +172,7 @@ class TestVersionReportExcel:
         assert amro_sync.build_package_label(pkg, with_date=True) == "B-1234 46A 2026.09.05"
 
     def test_report_excel_reminder_template_layout(self):
-        """改版清单以专用模板输出：标题含「检查日期」、单单元格三行、第三行按类型着色、保留绿底。"""
+        """改版清单以专用模板输出：标题含「检查日期」、单单元格五段、第三段按类型着色、保留绿底。"""
         buf = amro_sync.build_version_report_excel({
             "revised": [
                 {"task_code": "C-1", "task_name": "卡一", "category": "电子",
@@ -193,13 +193,13 @@ class TestVersionReportExcel:
         assert ws["A1"].value == "工卡改版清单（B-1234 46A 2026.09.05）检查日期2026.09.01"
         assert (ws["A2"].value, ws["B2"].value, ws["C2"].value) == ("电子", "发动机", "机体")
         assert ws["A2"].fill.start_color.rgb == "FF00703C"   # 表头深绿白字样式保留
-        a3 = ws["A3"]   # 电子列：改版卡一，单单元格三行
-        assert a3.value == "C-1\n卡一\n2026-07-01→2026-08-01"
+        a3 = ws["A3"]   # 电子列：改版卡一，单单元格五段（空值也保留标签行）
+        assert a3.value == "C-1\n卡一\n2026-07-01→2026-08-01\n改版原因：\n修订内容："
         assert a3.fill.start_color.rgb == "FFAAD296"         # 保留原绿底
-        assert ws["B3"].value == "C-2\n卡二\n新增 2026-08-01"  # 原库无日期 → 新增（第三行标红）
+        assert ws["B3"].value == "C-2\n卡二\n新增 2026-08-01\n改版原因：\n修订内容："  # 新增
         assert ws["B3"].fill.start_color.rgb == "FFC8DCB4"
         c3 = ws["C3"]   # 机体列：作废卡三
-        assert c3.value == "C-3\n卡三\n作废"
+        assert c3.value == "C-3\n卡三\n作废\n改版原因：\n修订内容："
         assert ws["D2"].value is None and ws["D3"].value is None   # 特检不输出
         assert sorted(str(r) for r in ws.merged_cells.ranges) == ["A1:C1"]   # 仅标题合并
         assert ws["A5"].value is None and ws["B5"].value is None and ws["C5"].value is None
@@ -239,14 +239,14 @@ class TestVersionReportExcel:
         # 第三行（标记行）按类型着色：新增=红、改版=蓝、作废=黑
         assert any(t.startswith("新增") for t in red), "新增标记应为红"
         assert any("→" in t for t in blue), "改版标记应为蓝"
-        assert any(t == "作废" for t in black), "作废标记应为黑"
+        assert any(t.rstrip("\r\n") == "作废" for t in black), "作废标记应为黑"
         # 工卡号 / 名称行保持黑字（换行符随文本段，末尾含 \n）
         black_s = {t.rstrip("\r\n") for t in black}
         assert {"R-1", "N-1", "X-1"}.issubset(black_s), "工卡号应为黑字"
         assert any("改版卡" in t for t in black) and any("新增卡" in t for t in black)
 
     def test_report_excel_line_break_survives_xml(self, tmp_path):
-        """改版清单三行换行必须带 xml:space="preserve"（否则 Excel/WPS 裁掉纯空白节点导致不换行）。"""
+        """改版清单五段换行必须带 xml:space="preserve"（否则 Excel/WPS 裁掉纯空白节点导致不换行）。"""
         buf = amro_sync.build_version_report_excel({
             "revised": [
                 {"task_code": "C-1", "task_name": "卡一", "category": "电子",
@@ -262,9 +262,10 @@ class TestVersionReportExcel:
         assert 'xml:space="preserve"' in xml, "换行文本节点缺少 preserve 属性"
         assert re.search(r'<t xml:space="preserve">C-1\s*</t>', xml), "工卡号段未携带换行"
         assert not re.search(r"<r>\s*<t>\s*\r?\n\s*</t>\s*</r>", xml), "存在纯空白换行段（会被裁掉）"
-        # 单元格值仍可读回三行
+        # 单元格值仍可读回五段
         wb = openpyxl.load_workbook(io.BytesIO(buf))
-        assert str(wb["改版清单"]["A3"].value) == "C-1\n卡一\n2026-07-01→2026-08-01"
+        assert str(wb["改版清单"]["A3"].value) == (
+            "C-1\n卡一\n2026-07-01→2026-08-01\n改版原因：\n修订内容：")
 
     def test_report_excel_row_height_fits_long_name(self, tmp_path):
         """长工卡名行高按内容行数计算，不因固定 42pt 被裁切；水平对齐保留模板值。"""
@@ -291,15 +292,23 @@ class TestCheckCardsAgainstAmro:
         """DP 开头工卡不参与包级版本检查：不发查询、不误报作废。"""
         json_store.add("DP1000000739", "DP项目卡", "机体", "", "")
         json_store.add("EOJC-A320-57-2025-002-B", "旧卡", "机体", "EO", "")
-        queried = []
+        calls = []
 
         async def query(client, cookies, plugin, form, **kw):
-            queried.append(form.get("jcno"))
-            return {"code": 200, "data": {}}   # 查无 → 作废
+            calls.append((plugin, dict(form)))
+            if plugin == "TD_JC_ALL_EOJC_LIST":
+                return {"code": 200, "data": []}   # EOJC 列表按卡号查无
+            return {"code": 200, "data": {}}       # 实体兜底：查无 → 作废
 
         rep = _run(amro_sync.check_cards_against_amro(
             json_store, None, {}, ["DP1000000739", "EOJC-A320-57-2025-002-B"], query=query))
-        assert queried == ["EOJC-A320-57-2025-002-B"]   # DP 不发任何查询
+        # DP 不发任何查询；EO 先走 EOJC 列表（带 A320 机队 + jcNo），查无再回退实体
+        assert [p for p, _ in calls] == ["TD_JC_ALL_EOJC_LIST", "TD_JC_ALL_GET_ENTITY_BY_JCNO"]
+        list_form = calls[0][1]
+        assert list_form["jcNo"] == "EOJC-A320-57-2025-002-B"
+        assert list_form["fleet"] == "A320"
+        assert list_form["status"] == "ISSUED" and list_form["jcStatus"] == "Y"
+        assert all("DP1000000739" not in str(f) for _, f in calls)
         assert [c["task_code"] for c in rep["cancelled"]] == ["EOJC-A320-57-2025-002-B"]
         assert all(c["task_code"] != "DP1000000739"
                    for c in rep["revised"] + rep["cancelled"])
@@ -469,8 +478,12 @@ class TestVersionPullSplit:
         assert called == ["TD_JC_SMJC_LIST"]
         assert len(rep["revised"]) == 1
 
-    def test_eo_package_uses_per_jcno_query(self, json_store, monkeypatch):
-        """含 EO 卡 → SMJC 全量拉 + EO 逐个按卡号直查（不再全量拉 EOJC 深分页）。"""
+    def test_eo_package_uses_eojc_list_filtered_by_jcno(self, json_store, monkeypatch):
+        """含 EO 卡 → SMJC 全量拉 + EO 走 EOJC 列表端点按卡号过滤（带改版字段），不再走实体。
+
+        逐卡实体不返回 SUPPLE_INFO/REV_REASON；EOJC 列表带这两字段且支持 jcNo 服务端过滤。
+        必须同时带 fleet=A320 / status=ISSUED / jcStatus=Y，并精确匹配 JC_NO（排除 ARCHIVED 脏行）。
+        """
         monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
         monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
         r_eo = json_store.add("EOJC-A320-31-2026-007-A", "改装卡", "电子", "EO")
@@ -485,17 +498,57 @@ class TestVersionPullSplit:
 
         async def query(client, cookies, plugin, form, **kw):
             queried.append((plugin, dict(form)))
-            return {"code": 200, "data": {"JC_NO": "EOJC-A320-31-2026-007-A",
-                                          "WRITE_DATE": "2026-07-15 14:00:00"}}
+            if plugin == "TD_JC_ALL_EOJC_LIST":
+                # 模拟模糊命中：别的卡 + 同卡号的 ARCHIVED 脏行 + 当前 ISSUED 行
+                return {"code": 200, "data": [
+                    {"JC_NO": "EOJC-A320-31-2026-007-B", "STATUS": "ISSUED",
+                     "WRITE_DATE": "2020-01-01 00:00:00", "SUPPLE_INFO": "别的卡"},
+                    {"JC_NO": "EOJC-A320-31-2026-007-A", "STATUS": "ARCHIVED",
+                     "WRITE_DATE": "2025-01-01 00:00:00", "SUPPLE_INFO": "旧版脏值"},
+                    {"JC_NO": "EOJC-A320-31-2026-007-A", "STATUS": "ISSUED",
+                     "WRITE_DATE": "2026-07-15 14:00:00",
+                     "SUPPLE_INFO": "补充信息：优化步骤", "REV_REASON": "EO改版"},
+                ]}
+            return {"code": 200, "data": {}}
 
         rep = _run(amro_sync.check_cards_against_amro(
             json_store, None, {},
             ["CSCA320-256652-01-1-X", "EOJC-A320-31-2026-007-A"],
             fetch=fetch, query=query))
         assert [p for p, _ in fetched] == ["TD_JC_SMJC_LIST"]          # 无 EOJC 全量拉取
-        assert queried == [("TD_JC_ALL_GET_ENTITY_BY_JCNO",
-                            {"jcno": "EOJC-A320-31-2026-007-A"})]      # EO 逐卡直查
+        assert [p for p, _ in queried] == ["TD_JC_ALL_EOJC_LIST"]     # EO 不再走实体接口
+        form = queried[0][1]
+        assert form["jcNo"] == "EOJC-A320-31-2026-007-A"
+        assert form["fleet"] == "A320"
+        assert form["status"] == "ISSUED" and form["jcStatus"] == "Y"
         assert [r["task_code"] for r in rep["revised"]] == ["EOJC-A320-31-2026-007-A"]
+        rev = rep["revised"][0]
+        assert rev["revision_reason"] == "EO改版"
+        assert rev["revision_content"] == "补充信息：优化步骤"          # 取自 ISSUED 行，而非 ARCHIVED 脏值
+        assert rev["old_wd"] == "2026-07-01 09:00:00"
+        assert rev["new_wd"] == "2026-07-15 14:00:00"
+        card = json_store.find_by_code("EOJC-A320-31-2026-007-A")
+        assert card["write_date"] == "2026-07-15 14:00:00"
+        assert card["revision_reason"] == "EO改版"
+        assert card["revision_content"] == "补充信息：优化步骤"
+
+    def test_eo_list_miss_falls_back_to_entity(self, json_store):
+        """EOJC 列表按卡号查无 → 回退实体接口，不误判查无/作废。"""
+        r_eo = json_store.add("EOJC-A320-31-2026-008-A", "卡", "电子", "EO")
+        json_store.update(r_eo["id"], write_date="2026-07-01")
+        calls = []
+
+        async def query(client, cookies, plugin, form, **kw):
+            calls.append(plugin)
+            if plugin == "TD_JC_ALL_EOJC_LIST":
+                return {"code": 200, "data": []}
+            return {"code": 200, "data": {"JC_NO": "EOJC-A320-31-2026-008-A",
+                                           "WRITE_DATE": "2026-07-01 00:00:00"}}
+
+        rep = _run(amro_sync.check_cards_against_amro(
+            json_store, None, {}, ["EOJC-A320-31-2026-008-A"], query=query))
+        assert calls == ["TD_JC_ALL_EOJC_LIST", "TD_JC_ALL_GET_ENTITY_BY_JCNO"]
+        assert rep["revised"] == [] and rep["cancelled"] == []
 
 
 class TestFamilyOf:
@@ -669,3 +722,165 @@ class TestCollectFourFamilies:
         assert queried == []           # 非四家族不查
         assert rep["checked"] == 0
         assert rep["cancelled"] == []
+
+
+class TestRevisionFields:
+    """四族改版字段映射 + 版本检查写入改版原因/修订内容（2026-12-18 实测字段）。"""
+
+    def test_rev_fields_by_family(self):
+        f = amro_sync._rev_fields
+        # 定检 CSC / 飞机维护 FLA：HIGHLIGHT = 修订内容；REV_REASON = 改版原因
+        assert f("CSCA320-1", {"REV_REASON": "手册升版", "HIGHLIGHT": "更换滑油滤"}) == (
+            "手册升版", "更换滑油滤")
+        assert f("FLA320-05-51-14-200-803-A-X",
+                 {"REV_REASON": " 优化 ", "HIGHLIGHT": " x\r\n"}) == ("优化", "x")
+        # EO / QEC-ER：SUPPLE_INFO = 修订内容；HIGHLIGHT 不参与
+        assert f("EOJC-A320-31-2026-007-A",
+                 {"REV_REASON": "EO改版", "SUPPLE_INFO": "优化步骤", "HIGHLIGHT": "不该用"}) == (
+            "EO改版", "优化步骤")
+        assert f("QECJC-CFM56-5B-02",
+                 {"REV_REASON": "优化工卡", "SUPPLE_INFO": "修订力矩值"}) == ("优化工卡", "修订力矩值")
+        assert f("ERJC-V2500-A5-06",
+                 {"REV_REASON": "修订有效性", "SUPPLE_INFO": "修订有效性"}) == ("修订有效性", "修订有效性")
+
+    def test_rev_fields_empty_and_missing(self):
+        f = amro_sync._rev_fields
+        assert f("CSCA320-1", {"HIGHLIGHT": None, "REV_REASON": "   "}) == ("", "")
+        assert f("EOJC-1", {}) == ("", "")
+        assert f("CSCA320-1", None) == ("", "")
+
+    def test_rev_fields_inner_newline_and_crlf(self):
+        reason, content = amro_sync._rev_fields(
+            "CSCA320-1", {"HIGHLIGHT": "第一行\r\n第二行\r\n", "REV_REASON": "a\r\nb"})
+        assert content == "第一行\n第二行"
+        assert reason == "a\nb"
+
+    def test_full_check_writes_revision_fields(self, json_store, monkeypatch):
+        monkeypatch.setattr(amro_sync.amro.time, "monotonic", lambda: 1e9)
+        monkeypatch.setattr(amro_sync.amro.time, "sleep", lambda s: None)
+        r1 = json_store.add("CSCA320-256652-01-1-X", "改版卡", "电子", "RST")
+        json_store.update(r1["id"], write_date="2026-07-01 09:00:00")
+        r2 = json_store.add("CSCA320-256652-01-2-X", "未改卡", "电子", "RST")
+        json_store.update(r2["id"], write_date="2026-08-01 09:00:00")
+        json_store.add("CSCA320-256652-01-3-X", "新增卡", "电子", "RST")
+        rows = [
+            {"JC_NO": "CSCA320-256652-01-1-X", "WRITE_DATE": "2026-08-01 09:00:00",
+             "HIGHLIGHT": "更换了滑油滤", "REV_REASON": "工卡优化"},
+            {"JC_NO": "CSCA320-256652-01-2-X", "WRITE_DATE": "2026-08-01 10:00:00",
+             "HIGHLIGHT": "旧修订", "REV_REASON": "旧原因"},
+            {"JC_NO": "CSCA320-256652-01-3-X", "WRITE_DATE": "2026-08-01 09:00:00",
+             "HIGHLIGHT": "新增说明", "REV_REASON": "新增原因"},
+        ]
+
+        async def fetch(client, cookies, plugin, base_form, **kw):
+            return rows if plugin == "TD_JC_SMJC_LIST" else []
+
+        rep = _run(amro_sync.full_version_check(json_store, None, {}, fetch=fetch))
+        rev = rep["revised"][0]
+        assert rev["task_code"] == "CSCA320-256652-01-1-X"
+        assert rev["revision_reason"] == "工卡优化" and rev["revision_content"] == "更换了滑油滤"
+        new = rep["new_added"][0]
+        assert new["revision_reason"] == "新增原因" and new["revision_content"] == "新增说明"
+        c1 = json_store.find_by_code("CSCA320-256652-01-1-X")
+        assert c1["revision_reason"] == "工卡优化" and c1["revision_content"] == "更换了滑油滤"
+        # 未变更卡：日期不动，但改版原因/修订内容同步为 AMRO 当前值
+        c2 = json_store.find_by_code("CSCA320-256652-01-2-X")
+        assert c2["write_date"] == "2026-08-01 09:00:00"
+        assert c2["revision_reason"] == "旧原因" and c2["revision_content"] == "旧修订"
+        c3 = json_store.find_by_code("CSCA320-256652-01-3-X")
+        assert c3["revision_reason"] == "新增原因" and c3["revision_content"] == "新增说明"
+
+
+class TestVersionReportFiveSegments:
+    """《工卡改版清单》每格 5 个内容段：原 3 段 + 改版原因 + 修订内容。"""
+
+    @staticmethod
+    def _wb(report):
+        return openpyxl.load_workbook(io.BytesIO(amro_sync.build_version_report_excel(report)))
+
+    def test_revised_cell_five_segments_with_fields(self):
+        wb = self._wb({"revised": [
+            {"task_code": "C-1", "task_name": "卡一", "category": "电子",
+             "old_wd": "2026-07-01", "new_wd": "2026-08-01",
+             "revision_reason": "手册升版", "revision_content": "修订了步骤A"},
+        ], "new_added": [], "cancelled": []})
+        ws = wb["改版清单"]
+        assert str(ws["A3"].value) == (
+            "C-1\n卡一\n2026-07-01→2026-08-01\n改版原因：手册升版\n修订内容：修订了步骤A")
+
+    def test_empty_values_still_emit_label_lines(self):
+        wb = self._wb({"revised": [
+            {"task_code": "C-1", "task_name": "卡一", "category": "电子",
+             "old_wd": "2026-07-01", "new_wd": "2026-08-01",
+             "revision_reason": "", "revision_content": ""},
+        ], "new_added": [], "cancelled": []})
+        lines = str(wb["改版清单"]["A3"].value).split("\n")
+        assert len(lines) == 5
+        assert lines[3] == "改版原因：" and lines[4] == "修订内容："
+
+    def test_extra_lines_capped_at_two_display_lines(self):
+        """改版原因/修订内容在现有列宽（24 字/行）下最多各占 2 个显示行，超出截断补 …。"""
+        wb = self._wb({"revised": [
+            {"task_code": "C-1", "task_name": "卡一", "category": "电子",
+             "old_wd": "2026-07-01", "new_wd": "2026-08-01",
+             "revision_reason": "因" * 80, "revision_content": "修" * 120},
+        ], "new_added": [], "cancelled": []})
+        ws = wb["改版清单"]
+        lines = str(ws["A3"].value).split("\n")
+        assert len(lines) == 5
+        reason_line, content_line = lines[3], lines[4]
+        assert reason_line.startswith("改版原因：") and reason_line.endswith("…")
+        assert content_line.startswith("修订内容：") and content_line.endswith("…")
+        assert len(reason_line) <= 48 and len(content_line) <= 48
+        assert len(reason_line) > 24 and len(content_line) > 24   # 长文本实际占满 2 行再截
+        # 行高按 5 段折行估算：1+1+1+2+2 = 7 行 → 105
+        assert ws.row_dimensions[3].height == 7 * 15
+
+    def test_short_extra_values_not_truncated(self):
+        wb = self._wb({"revised": [
+            {"task_code": "C-1", "task_name": "卡一", "category": "电子",
+             "old_wd": "2026-07-01", "new_wd": "2026-08-01",
+             "revision_reason": "优化工卡", "revision_content": "修订有效性"},
+        ], "new_added": [], "cancelled": []})
+        lines = str(wb["改版清单"]["A3"].value).split("\n")
+        assert lines[3] == "改版原因：优化工卡"
+        assert lines[4] == "修订内容：修订有效性"
+        assert "…" not in lines[3] and "…" not in lines[4]
+
+    def test_inner_newline_folded_for_extra_lines(self):
+        wb = self._wb({"revised": [
+            {"task_code": "C-1", "task_name": "卡一", "category": "电子",
+             "old_wd": "2026-07-01", "new_wd": "2026-08-01",
+             "revision_reason": "原因A\r\n原因B", "revision_content": "第一段\n第二段"},
+        ], "new_added": [], "cancelled": []})
+        lines = str(wb["改版清单"]["A3"].value).split("\n")
+        assert len(lines) == 5, "值内换行必须折叠，否则段数超过 5"
+        assert lines[3] == "改版原因：原因A 原因B"
+        assert lines[4] == "修订内容：第一段 第二段"
+
+    def test_identical_content_not_deduped_and_each_card_own_cell(self):
+        """不按工卡组聚合、不去重：同组两张改版卡（文本完全相同）各自一格 5 段。"""
+        same = {"category": "电子", "old_wd": "2026-07-01", "new_wd": "2026-08-01",
+                "revision_reason": "优化工卡", "revision_content": "修订有效性"}
+        wb = self._wb({"revised": [
+            {"task_code": "C-1", "task_name": "同组卡", **same},
+            {"task_code": "C-2", "task_name": "同组卡", **same},
+        ], "new_added": [], "cancelled": []})
+        ws = wb["改版清单"]
+        a3, a4 = str(ws["A3"].value), str(ws["A4"].value)
+        assert a3.split("\n")[0] == "C-1" and a4.split("\n")[0] == "C-2"
+        assert a3.split("\n")[3:] == a4.split("\n")[3:] == ["改版原因：优化工卡", "修订内容：修订有效性"]
+        assert ws["A5"].value is None
+
+    def test_long_name_still_fully_output(self):
+        """原有 3 段不减少内容：长工卡名称完整保留（仅自动换行），不截断。"""
+        name = "很长的工卡名称" * 8
+        wb = self._wb({"revised": [
+            {"task_code": "C-1", "task_name": name, "category": "电子",
+             "old_wd": "2026-07-01", "new_wd": "2026-08-01",
+             "revision_reason": "原因", "revision_content": "内容"},
+        ], "new_added": [], "cancelled": []})
+        lines = str(wb["改版清单"]["A3"].value).split("\n")
+        assert len(lines) == 5
+        assert lines[1] == name
+        assert lines[3:] == ["改版原因：原因", "修订内容：内容"]

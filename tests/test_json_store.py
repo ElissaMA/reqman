@@ -601,3 +601,20 @@ class TestSyncSetToCardsLog:
         assert dead_after["log_time"] == dead_before["log_time"]
         summary = json_store._read()["card_logs"][-1]
         assert "等1张" in summary["target_identifier"]                 # 只计在用 1 张
+
+
+def test_revision_fields_default_and_updates(json_store):
+    """改版原因/修订内容：默认空串；update / bulk_update 可写；旧记录读取自动补默认。"""
+    card = json_store.add("RV-001", "改版卡", "电子")
+    got = json_store.find_by_code("RV-001")
+    assert got["revision_reason"] == "" and got["revision_content"] == ""
+
+    json_store.update(card["id"], revision_reason="手册升版", revision_content="修订步骤A")
+    got = json_store.find_by_code("RV-001")
+    assert got["revision_reason"] == "手册升版" and got["revision_content"] == "修订步骤A"
+
+    json_store.bulk_update({card["id"]: {"revision_reason": "EO改版", "revision_content": "优化步骤"}},
+                           log=False, touch=False)
+    got = json_store.find_by_code("RV-001")
+    assert got["revision_reason"] == "EO改版" and got["revision_content"] == "优化步骤"
+    assert got["write_date"] == ""   # 不改动其他字段
