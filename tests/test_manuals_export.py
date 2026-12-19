@@ -1038,3 +1038,59 @@ class TestSearchResilience:
         src = (ROOT / "tools" / "airnav_pdf" / "main.py").read_text(encoding="utf-8")
         assert "except BaseException as exc" in src
         assert "_write_reports(out_dir, [])" in src
+
+
+class TestPwEngineAndPipcSelection:
+    """PW 发动机 IPC 在 AirNavX 为 PIPC：发动机识别与结果卡选择。"""
+
+    def test_is_pw_engine(self):
+        from reqman.services.manual_chapter import is_pw_engine
+
+        for value in ("PW1100", "pw1100", " PW1100 ", "PW1100G-JM", "pw1100g-jm", "PW1127G-JM"):
+            assert is_pw_engine(value), value
+        for value in ("V2500-A5", "CFM56-5B", "IAE", "", None):
+            assert not is_pw_engine(value), value
+
+    def test_ipc_primary_keyword_unchanged(self):
+        from reqman.services.manual_chapter import search_keyword
+
+        assert search_keyword("FIG. 72-61-01-02", "IPC") == "FIG. 72-61-01-02"
+
+    def test_ipc_card_kind(self):
+        from reqman.services.manual_chapter import ipc_card_kind
+
+        assert ipc_card_kind("PIPC FIG. 72-61-01-02 - Main Gearbox") == "PIPC"
+        assert ipc_card_kind("IPC-IF FIG. 24-21-51-50 - PW ENGINE") == "IPC_IF"
+        assert ipc_card_kind("IPC-MF FIG. 24-21-51-51 - IDG") == "IPC_MF"
+        assert ipc_card_kind("AMM 72-61-01-960-801-A - Seal") == "AMM"
+
+    def test_pw_prefers_pipc_card_over_generic_ipc(self):
+        from reqman.services.manual_chapter import choose_ipc_card_index
+
+        cards = [
+            "PIPC FIG. 79-22-01-01 - Magnetic Chip Collectors ** ON ENG TYPE PW1122G-JM PW1127G-JM",
+            "PIPC FIG. 79-22-01-01 - Magnetic Chip Collectors ** ON ENG TYPE PW1122G-JM PW1127G-JM",
+            "AMM 79-22-01-400-801-A - Installation",
+        ]
+        assert choose_ipc_card_index(cards, "79-22-01-01", "PW1100") == 0
+
+    def test_non_pw_prefers_generic_ipc_mf(self):
+        from reqman.services.manual_chapter import choose_ipc_card_index
+
+        cards = [
+            "PIPC FIG. 79-22-01-01 - Magnetic Chip Collectors ** PW",
+            "IPC-MF FIG. 79-22-01-01 - Magnetic Chip Collectors",
+            "AMM 79-22-01-400-801-A - Installation",
+        ]
+        assert choose_ipc_card_index(cards, "79-22-01-01", "V2500-A5") == 1
+
+    def test_pw_idg_chapter_only_generic_ipc_mf_still_matches(self):
+        from reqman.services.manual_chapter import choose_ipc_card_index
+
+        cards = [
+            "IPC-MF FIG. 24-21-51-51 - IDG-INTEGRATED DRIVE GENERATOR",
+            "IPC-IF FIG. 24-21-51-50 - IDG INSTL-PW ENGINE Zone(s) 430,440",
+            "AMM 24-21-51-400-804-A - Installation",
+        ]
+        # 章节 24-21-51-51 只命中首条 IPC-MF；IPC-IF 是相邻 50 图，不能按章节误选
+        assert choose_ipc_card_index(cards, "24-21-51-51", "PW1100") == 0

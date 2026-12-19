@@ -451,6 +451,7 @@ def manuals_worklist():
     if not ac:
         stripped = reg.removeprefix("B-")
         ac = store.find_aircraft_by_reg(stripped) or store.find_aircraft_by_reg("B-" + stripped)
+    engine = str(aircraft_info.get("engine") or (ac or {}).get("engine") or "").strip()
     groups = collect_manuals(store, pkg_data, category)
     if not groups:
         return api_error("该专业下没有配置参考手册地址", "NO_MANUALS", 404)
@@ -458,6 +459,7 @@ def manuals_worklist():
         "package": pkg_data.get("description") or package_id,
         "category": category,
         "reg": reg,
+        "engine": engine,
         "msn": (ac or {}).get("msn", ""),
         "fsn": (ac or {}).get("fsn", ""),
         # AirNavX 站点根地址由服务器配置下发：本地工具不再自己硬编码，

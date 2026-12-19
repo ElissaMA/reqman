@@ -129,8 +129,8 @@ def _pick_gx_items(store, aircraft_info: dict) -> list[dict]:
     """挑出本工作包应带的开工和收尾构型（GX）卡，转成 matched 形态。
 
     约定（与 config.GX_PREFIX / GX_FIXED_CODES 一致）：
-    - 发动机：GX-{aircraft_info.engine}，如 V2500-A5 → GX-V2500-A5
-    - 机体 / 电子：各一张固定卡（GX-JT / GX-DZ），暂不按机型细分
+    - 发动机：GX-{aircraft_info.engine}，如 V2500-A5 → GX-V2500-A5、PW1100 → GX-PW1100
+    - 机体 / 电子 / 特检：固定卡 GX-JT / GX-DZ / GX-TJ，不按机型细分，缺卡自动跳过
 
     GX 是自编构型数据源，**不参与工卡检查与作废判定**：
     不套用 card_ok / reminder_confirmed，直接置 status="matched"，

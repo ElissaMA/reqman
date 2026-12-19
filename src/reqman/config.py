@@ -41,9 +41,10 @@ CATEGORY_ORDER: dict[str, int] = {"发动机": 0, "机体": 1, "电子": 2}
 #   发动机：GX-{engine}   V2500-A5 → GX-V2500-A5
 #                        CFM56-5B → GX-CFM56-5B
 #                        PW1100   → GX-PW1100
-#   机体/电子：各一张固定卡，暂不按机型细分。
+#   机体/电子/特检：各一张固定卡，暂不按机型细分；特检构型当前编码 GX-TJ
+#   （开工和收尾构型-PW，category=特检；V2500/CFM 暂无独立特检构型编码）。
 GX_PREFIX = "GX-"
-GX_FIXED_CODES: tuple[str, ...] = ("GX-JT", "GX-DZ")  # 机体 / 电子
+GX_FIXED_CODES: tuple[str, ...] = ("GX-JT", "GX-DZ", "GX-TJ")  # 机体 / 电子 / 特检
 
 
 TASK_TYPES: list[str] = os.getenv(
@@ -89,7 +90,7 @@ MAX_CONTENT_LENGTH: int = 16 * 1024 * 1024
 #   第一位（主版本）仅用户决定
 #   第二位（大功能）改动前提示用户确认
 #   第三位（小版本）每次提交自动 +1
-VERSION: str = "3.10.11"
+VERSION: str = "3.10.12"
 
 # 自动创建必要目录
 DB_FILE.parent.mkdir(parents=True, exist_ok=True)

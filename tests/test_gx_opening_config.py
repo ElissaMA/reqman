@@ -87,6 +87,40 @@ class TestGxInjection:
         assert item["tools"][0]["device_name"] == "风扇包皮撑杆"
 
 
+    def test_gx_tj_special_inspection_fixed_for_all_engines(self, json_store, card_service):
+        """GX-TJ 特检开工构型与 JT/DZ 同为固定卡：不按机型区分，默认随包匹配。"""
+        self._add_gx(json_store, "GX-TJ", "开工和收尾构型-特检", category="特检",
+                     manuals=[{"type": "AMM", "chapter": "72-00-00-290-811-A", "label": "孔探"}])
+        self._add_gx(json_store, "GX-PW1100", "PW构型")
+        self._add_gx(json_store, "GX-V2500-A5", "V2500构型")
+        self._add_gx(json_store, "GX-CFM56-5B", "CFM构型")
+
+        for eng in ("PW1100", "V2500-A5", "CFM56-5B", ""):
+            picked = _pick_gx_items(json_store, {"engine": eng} if eng else {})
+            by_code = {item["task_code"]: item for item in picked}
+            assert "GX-TJ" in by_code, f"engine={eng!r} 应默认带 GX-TJ"
+            item = by_code["GX-TJ"]
+            assert item["category"] == "特检"
+            assert item["is_gx"] is True
+            assert item["manuals"] and item["manuals"][0]["chapter"] == "72-00-00-290-811-A"
+
+    def test_gx_tj_flows_to_special_inspection_manuals(self, json_store, card_service):
+        """GX-TJ 以特检 GX 项进入 matched 后，特检手册聚合可导出其开工构型手册。"""
+        self._add_gx(json_store, "GX-TJ", "开工和收尾构型-特检", category="特检",
+                     manuals=[{"type": "AMM", "chapter": "72-00-00-290-811-A", "label": "孔探"}])
+
+        matched, _new, _cancelled = match_work_package_items(
+            [], json_store, card_service, {"engine": "PW1100"})
+        item = next(m for m in matched if m["task_code"] == "GX-TJ")
+        assert item["category"] == "特检" and item["is_gx"] is True
+        assert item["status"] == "matched"
+
+        from reqman.services.manuals_service import collect_manuals
+        groups = collect_manuals(json_store, {"matched": matched}, "特检")
+        assert any(g.get("task_code") == "GX-TJ" and len(g.get("manuals") or []) == 1
+                   for g in groups), groups
+
+
 class TestGxNotCountedAsCard:
     """GX 不计入预览工卡数。"""
 

@@ -696,7 +696,7 @@ class TestManualsEndpoints:
                     "label": f"m{i}"} for i in range(2)]
         pkg = store.save_work_package({
             "reg": "B-8162", "description": "手册接口测试包", "date": "2026-11-17",
-            "aircraft_info": {"reg": "B-8162", "description": "手册接口测试包"},
+            "aircraft_info": {"reg": "B-8162", "description": "手册接口测试包", "engine": "CFM56-5B"},
             "is_matched": True, "generated_at": "2026-11-17 10:00",
             "matched": [
                 {"task_code": "MAN-1", "category": "发动机", "manuals": manuals},
@@ -725,6 +725,7 @@ class TestManualsEndpoints:
         data = resp.get_json()["data"]
         assert data["airnav_base"] == config.AIRNAV_BASE_URL
         assert data["category"] == "发动机"
+        assert data["engine"] == "CFM56-5B"
         assert data["groups"] and data["groups"][0]["manuals"]
 
     def test_worklist_rejects_unknown_category(self, client, store):

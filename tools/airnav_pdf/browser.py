@@ -255,7 +255,7 @@ class SearchStageError(RuntimeError):
 
 def search_document(page, base_url: str, keyword: str, manual_type: str,
                     chapter: str, wc: str = "", timeout_ms: int = 15000,
-                    reload: bool = True) -> str:
+                    reload: bool = True, engine: str = "") -> str:
     """按章节号搜索并打开目标文档，返回文档 itemId（供附件地址使用）。
 
     分三阶段，各自抛 SearchStageError（带阶段名）：
@@ -289,19 +289,33 @@ def search_document(page, base_url: str, keyword: str, manual_type: str,
     except Exception as exc:
         raise SearchStageError("搜索无结果", keyword) from exc
 
-    # 选目标卡片：AMM/IPC 取首条并强校验；件号跳过滤 PNR，取首个 IPC-MF/IF。
+    # 选目标卡片：AMM/IPC 按类型与发动机口径选卡并强校验；件号跳过滤 PNR，取首个 IPC-MF/IF。
     target = None
     if manual_type == "PNR":
         target = _pick_pnr_target(cards, chapter)
     else:
-        first_text = (cards.first.inner_text() or "").replace("\n", " ")
-        upper = first_text.upper()
+        from manual_chapter import choose_ipc_card_index, is_pw_engine
+
+        total = cards.count()
+        card_texts = [(cards.nth(i).inner_text() or "").replace("\n", " ") for i in range(total)]
+        if manual_type == "IPC":
+            target_index = choose_ipc_card_index(card_texts, chapter, engine)
+        else:
+            target_index = 0
+        target_index = max(0, min(target_index, total - 1)) if total else 0
+        target = cards.nth(target_index)
+        selected_text = card_texts[target_index] if card_texts else ""
+        upper = selected_text.upper()
         marker = _TYPE_MARKER.get(manual_type, "")
+        accepted_markers = [marker] if marker else []
+        # PW 发动机的 IPC 在 AirNavX 中为 PIPC：结果卡可能以 PIPC 标识开头
+        if manual_type == "IPC" and is_pw_engine(engine):
+            accepted_markers.append("PIPC")
         want = chapter.replace(" ", "").upper()
-        if (marker and marker not in upper) or want not in upper.replace(" ", ""):
+        marker_ok = (not accepted_markers) or any(m in upper for m in accepted_markers)
+        if not marker_ok or want not in upper.replace(" ", ""):
             raise SearchStageError(
-                "首条结果不匹配", f"{chapter} -> {first_text[:80]}")
-        target = cards.first
+                "首条结果不匹配", f"{chapter} -> {selected_text[:80]}")
 
     # 点卡片打开文档（同页，保持 wc/tailNumber），不再自行拼 document URL。
     # 卡片 id 即文档 itemId，返回给调用方拼附件地址。

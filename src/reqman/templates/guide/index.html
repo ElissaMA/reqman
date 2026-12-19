@@ -91,6 +91,8 @@
             <li><strong>章节号要填完整</strong>：截断的号（如只填 <code>32-42-27</code>）可能搜到其他手册。</li>
             <li>同类型、同章节号自动去重；只抓当前页，不展开子链接。</li>
             <li>工卡组内的参考手册按组规则处理：组内工卡以工卡组的清单为准。</li>
+            <li><strong>特检开工构型</strong>：<code>GX-TJ</code> 与机体 <code>GX-JT</code>、电子 <code>GX-DZ</code> 同为固定构型卡，工作包默认匹配；特检专业导出时随手册清单一起输出（V2500/CFM 暂无独立特检构型编码）。</li>
+            <li><strong>PW 发动机 IPC / PIPC</strong>：PW 系列的 IPC 在 AirNavX 中为 PIPC（普惠发动机图解零件目录，固定按 <code>PW1127G-JM · PRATT WHITNEY</code> 目录进入）；导出时自动识别并选择 PIPC/PW 结果，无需手改章节号。</li>
         </ul>
 
         <h3 id="guide-manual-setup" class="guide-subhead">2. 首次配置</h3>

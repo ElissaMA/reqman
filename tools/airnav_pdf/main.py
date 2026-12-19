@@ -262,7 +262,7 @@ _SEARCH_RETRY_INPLACE = {"搜索无结果", "搜索框未出现"}
 
 
 def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
-                index: int, force: bool) -> dict:
+                index: int, force: bool, engine: str = "") -> dict:
     """导出一份手册（含其 EB/MT 附件），返回结果记录。
 
     断点续传：手册 PDF 已存在且非空则跳过（除非 force）。
@@ -294,8 +294,10 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
     t0 = time.monotonic()
 
 
-    from manual_chapter import search_keyword
+    from manual_chapter import is_pw_engine, search_keyword
     keyword = search_keyword(chapter, manual_type)
+    # PW 发动机的 IPC 在 AirNavX 中为 PIPC：选卡与结果标识由 browser 按 engine 处理
+    pw_ipc = manual_type == "IPC" and is_pw_engine(engine)
 
     try:
         # 导航偶尔因页面状态竞争失败（ERR_ABORTED 等），重试 2 次即可
@@ -323,6 +325,7 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
                 doc_item = search_document(
                     page, base_url, keyword, manual_type, chapter, wc=wc,
                     reload=(attempt != 2 or last_stage not in _SEARCH_RETRY_INPLACE),
+                    engine=engine if pw_ipc else "",
                 )
                 if not wait_task_ready(page, 15000):
                     raise RuntimeError("文档页未就绪")
@@ -430,7 +433,7 @@ def _bootstrap(page, airnav_base: str, code: str,
 
 def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_base: str,
             code: str, aircraft: tuple[str, str, str], headed: bool, force: bool,
-            out_dir: Path, results: list[dict], lock) -> None:
+            out_dir: Path, results: list[dict], lock, engine: str = "") -> None:
     """一个工作线程：独立 Playwright + 浏览器，按切片处理任务。
 
     Playwright 同步 API 不是线程安全的，因此每个线程必须持有自己的
@@ -468,7 +471,7 @@ def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_bas
                     tag = f"[w{worker_id}] {group_dir.name} / {entry.get('label') or entry.get('chapter')}"
                     try:
                         rec = _export_one(page, airnav_base, wc, group_dir, entry,
-                                          index, force)
+                                          index, force, engine)
                     except Exception as exc:  # noqa: BLE001 - 单份异常不影响整体
                         rec = {"type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
                                "label": entry.get("label", ""), "file": "", "size": 0,
@@ -503,6 +506,7 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
     附件：每份手册的 EB/MT 附件自动带出到「{标题}_附件/」子目录。
     """
     reg, msn, fsn = worklist.get("reg", ""), worklist.get("msn", ""), worklist.get("fsn", "")
+    engine = str(worklist.get("engine") or "").strip()
     if not (reg and msn and fsn):
         raise SystemExit(f"飞机信息不完整（reg={reg} msn={msn} fsn={fsn}），请先在 ReqMan 飞机库补全 MSN/FSN")
 
@@ -567,7 +571,7 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [
             pool.submit(_worker, wid + 1, slices[wid], airnav_base, code, aircraft,
-                        headed, force, out_dir, results, lock)
+                        headed, force, out_dir, results, lock, engine)
             for wid in range(workers)
         ]
         for fut in futures:

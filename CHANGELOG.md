@@ -6,7 +6,14 @@
 > - **第二位（大功能）**：大功能改动前提示用户确认
 > - **第三位（小版本）**：每次提交自动 +1
 
-## [3.10.11] - Unreleased
+## [3.10.12] - Unreleased
+
+- feat: 特检开工构型卡 `GX-TJ` 与机体 `GX-JT`、电子 `GX-DZ` 同为固定 GX 构型，`_pick_gx_items` 默认随所有工作包匹配（不按机型写特殊判断；缺卡/作废自动跳过）；`GX-TJ` 以 category=特检、is_gx 进入 matched，特检专业手册导出/计数自然包含其 3 条开工构型手册，V2500/CFM 暂无独立特检构型编码
+- feat: PW 发动机 IPC/PIPC 导出适配：`manual_chapter` 新增 `is_pw_engine`、PIPC 固定目录常量（`PW1127G-JM · PRATT WHITNEY`）与结果卡识别/选卡纯函数；`/generate/manuals-worklist` 下发 `engine`；本机工具 `export_category → _worker → _export_one → search_document` 透传发动机型号，PW 的 IPC 结果接受 PIPC 标识并优先选择 PIPC / PW ENGINE 卡，V2500/CFM 维持原流程
+- docs: 站内操作说明补充特检 GX-TJ 默认匹配与 PW IPC/PIPC 自动进入普惠目录；README 同步开工构型与 AirNavX 导出说明（输出仍为桌面文件夹、不打包 ZIP）
+- test: 更新/新增 GX-TJ 固定匹配与特检手册聚合、PW/PIPC 选卡纯函数、worklist engine 字段等用例
+
+## [3.10.11] - 2026-12-19
 
 - feat: 站内新增「操作说明」页面（`/guide`）+ 侧栏左上品牌「ReqMan 定检准备系统」下新增「操作说明」按钮（全站可见、当前页高亮；不占用 `.side-link` 菜单计数）
   - 页面顺序：**页首置顶「先做这一步：首次配置工具包」**（工具包配置优先说）→ 使用流程速览 → **参考手册（录入 → 首次配置 → 导出）** → **工具 / 航材清单（导出借用清单）** → **数据查看与编辑（基础操作）** → 一页速查 & 常见问题

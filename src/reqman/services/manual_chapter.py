@@ -164,6 +164,69 @@ def search_keyword(chapter: str, manual_type: str) -> str:
     return f"{prefix} {chapter}".strip() if prefix else chapter
 
 
+def is_pw_engine(engine: str) -> bool:
+    """是否为 PW（普惠）系列发动机；本机导出据此启用 IPC→PIPC 检索回退。
+
+    兼容 PW1100、PW1100G-JM、带空格/连字符/下划线/斜杠及小写写法；
+    V2500-A5、CFM56-5B、IAE 等返回 False。
+    """
+    text = re.sub(r"[\s\-_/]", "", str(engine or "").upper())
+    return text.startswith("PW")
+
+
+# PW 系列在 AirNavX 中的 IPC/PIPC 发动机图解零件目录口径（现场确认可固定）：
+# 结果卡/目录名形如 `PIPC - Power Plant Illustrated Part Catalog - PW1127G-JM - PRATT WHITNEY`。
+PIPC_ENGINE_CATALOG = "PW1127G-JM"
+PIPC_MANUAL_TITLE = "PIPC - Power Plant Illustrated Part Catalog"
+PIPC_PUBLISHER = "PRATT WHITNEY"
+
+
+def ipc_card_kind(text: str) -> str:
+    """识别 AirNavX 结果卡类型：PIPC / IPC-IF / IPC-MF / AMM / OTHER。"""
+    upper = str(text or "").upper()
+    if "PIPC" in upper:
+        return "PIPC"
+    if "IPC-IF" in upper:
+        return "IPC_IF"
+    if "IPC-MF" in upper:
+        return "IPC_MF"
+    if "AMM" in upper:
+        return "AMM"
+    return "OTHER"
+
+
+def choose_ipc_card_index(cards: list[str], chapter: str, engine: str = "") -> int:
+    """从搜索结果卡文本中选择 IPC/PIPC 目标卡，返回下标；无命中时回退 0。
+
+    - 章节号归一化后必须出现在卡片文本中（与浏览器内联校验同口径）。
+    - PW 发动机优先 PIPC（普惠发动机图解目录），其次 IPC-IF / PW ENGINE，最后通用 IPC-MF；
+      非 PW 维持通用 IPC-MF / IPC-IF / PIPC 的顺序。
+    - `PW1127G-JM` 是现场确认的 PIPC 固定发动机目录型号；适用性文本含 PW...G-JM 系列即可，
+      不把单一型号写成所有 PW 飞机的硬过滤。
+    """
+    want = re.sub(r"\s+", "", str(chapter or "").upper())
+    matched: list[int] = []
+    for i, text in enumerate(cards or []):
+        compact = re.sub(r"\s+", "", str(text or "").upper())
+        if not want or want in compact:
+            matched.append(i)
+    if not matched:
+        return 0
+
+    def kind(i: int) -> str:
+        return ipc_card_kind(cards[i])
+
+    if is_pw_engine(engine):
+        priority = ("PIPC", "IPC_IF", "IPC_MF")
+    else:
+        priority = ("IPC_MF", "IPC_IF", "PIPC")
+    for pref in priority:
+        for i in matched:
+            if kind(i) == pref:
+                return i
+    return matched[0]
+
+
 def result_matches(card_text: str, chapter: str, manual_type: str) -> bool:
     """校验搜索结果首条是否为期望文档（**语义参考实现**）。
 
