@@ -92,6 +92,10 @@ MAX_CONTENT_LENGTH: int = 16 * 1024 * 1024
 #   第三位（小版本）每次提交自动 +1
 VERSION: str = "3.10.12"
 
+# AMRO 网页端入口：API 根/站点根会呈现登录外壳，已登录会话也需从首页 SPA 进入。
+AMRO_WEB_ORIGIN: str = os.getenv("AMRO_WEB_ORIGIN", "https://me.sichuanair.com").rstrip("/")
+AMRO_WEB_HOME_URL: str = os.getenv("AMRO_WEB_HOME_URL", f"{AMRO_WEB_ORIGIN}/views/home.shtml")
+
 # 自动创建必要目录
 DB_FILE.parent.mkdir(parents=True, exist_ok=True)
 
@@ -101,6 +105,11 @@ DB_FILE.parent.mkdir(parents=True, exist_ok=True)
 AMRO_COOKIE_FILE: Path = BASE_DIR / os.getenv("AMRO_COOKIE_FILE", "data/cookie/amro_cookies.json")
 AMRO_MAX_CONCURRENT: int = int(os.getenv("AMRO_MAX_CONCURRENT", "10"))
 AMRO_LOGIN_VERSION: str = os.getenv("AMRO_LOGIN_VERSION", "5")
+# 配置工具包内容版本：工具包运行时文件（tools/airnav_pdf、登录模板等）更新时改日期。
+# 本机工具拉 worklist 时上报 tool kit_version.txt；服务器按日期比较并提示页头更新。
+TOOLKIT_VERSION: str = os.getenv("TOOLKIT_VERSION", "2026.12.21.2")
+# 首个包含 ReqManUpdate 本地更新协议/更新器的工具包版本；旧版只能先手动覆盖一次。
+AUTO_UPDATE_PROTOCOL_VERSION: str = os.getenv("AUTO_UPDATE_PROTOCOL_VERSION", "2026.12.21.2")
 # 登录脚本 ZIP 注入的公网地址（服务器部署建议配置，保证多用户下载的 ZIP 注入地址一致可达；未配置回退当前访问地址）
 AMRO_PUBLIC_URL: str = os.getenv("AMRO_PUBLIC_URL", "").rstrip("/")
 # 允许注入到登录脚本的 Host 白名单（逗号分隔，如 "8.137.15.167,reqman.example.com"）。

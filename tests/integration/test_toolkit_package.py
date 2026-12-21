@@ -135,18 +135,21 @@ class TestToolkitUI:
         assert "/inventory/setup-package" not in html
         assert "下载登录配置包" not in html
 
-    def test_preview_has_inline_hint_not_button(self):
+    def test_preview_does_not_auto_show_protocol_failure(self):
         html = (ROOT / "src/reqman/templates/generate/form.html").read_text(encoding="utf-8")
-        assert "manualToolkitHint" in html, "缺少内联提示区"
-        assert "inline-hint" in html
-        # 预览页不再有独立配置包按钮
+        # 协议是否唤起无法可靠检测；点击后不得立即显示“未能唤起”失败提示。
+        assert "manualToolkitHint" not in html
+        assert "__toolkitHintShownAt" not in html
+        assert "ReqManManuals://" in html
         assert "/generate/manuals-package" not in html
-        assert 'href="/toolkit/setup-package"' in html
 
     def test_no_fake_detection_in_js(self):
-        """不得出现伪检测（浏览器无法可靠查询自定义协议注册状态）。"""
+        """不得出现伪检测/协议失败定时器；工具包提示只由服务器版本状态驱动。"""
         js = (ROOT / "src/reqman/static/js/reqman.js").read_text(encoding="utf-8")
-        assert "showToolkitAlert" in js and "hideToolkitAlert" in js
+        assert "showToolkitAlert" not in js
+        assert "hideToolkitAlert" not in js
+        assert "未能唤起本地工具" not in js
+        assert "renderToolkitStatus" in js
         for fake in ("navigator.protocolHandler", "document.hasFocus() &&", "localStorage.reqmanToolkit"):
             assert fake not in js, f"出现不可靠的安装检测：{fake}"
 

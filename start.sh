@@ -1,6 +1,3 @@
 #!/bin/bash
 cd "$(dirname "$0")"
-echo "================================================"
-echo "  ReqMan定检准备系统 V3.5.0"
-echo "================================================"
-python3 src/reqman/app.py
+exec python3 src/reqman/app.py

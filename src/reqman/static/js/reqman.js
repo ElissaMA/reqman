@@ -550,21 +550,47 @@ window.replaceTableRows = function (tableId, items, addRowFn, fillFn) {
 
     // 配置工具包引导：不检测是否安装（浏览器无法可靠判断自定义协议），
     // 只在操作未成功时给出内联提示，不打断、不弹窗。
-    function showToolkitAlert() {
+    function renderToolkitStatus(tk) {
         var el = byId('toolkitAlert');
-        if (!el) return;
-        el.innerHTML = '未能唤起本地工具。若首次使用，请先 <a href="/toolkit/setup-package" data-download>下载配置工具包</a>' +
-            '，解压后双击 <code>register_protocol.bat</code>，再回来重试。' +
-            '<button type="button" class="toolbar-alert-close" aria-label="关闭提示"' +
-            ' onclick="this.parentNode.style.display=\'none\'">&times;</button>';
+        if (!el || !tk) return;
+        if (!tk.update_available) {
+            if (el.dataset.serverUpdate === '1') {
+                el.style.display = 'none';
+                el.textContent = '';
+                delete el.dataset.serverUpdate;
+            }
+            return;
+        }
+
+        el.dataset.serverUpdate = '1';
+        el.className = 'topbar-alert topbar-warn toolkit-update-alert';
+        el.textContent = '';
+        el.appendChild(document.createTextNode(tk.message || '配置工具包有更新'));
+        el.appendChild(document.createTextNode(' '));
+
+        var primary = document.createElement('a');
+        primary.className = 'btn-toolkit-update toolkit-flash';
+        primary.textContent = '更新工具包';
+        if (tk.supports_auto_update && tk.update_protocol_url) {
+            primary.href = tk.update_protocol_url;
+        } else {
+            primary.href = tk.download_url || '/toolkit/setup-package';
+            primary.setAttribute('data-download', '');
+            primary.title = '下载最新 ZIP，关闭导出窗口后解压覆盖原目录，并运行 register_protocol.bat';
+        }
+        el.appendChild(primary);
+        el.appendChild(document.createTextNode(' '));
+
+        var closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'toolbar-alert-close';
+        closeBtn.setAttribute('aria-label', '关闭提示');
+        closeBtn.textContent = '×';
+        closeBtn.addEventListener('click', function () { el.style.display = 'none'; });
+        el.appendChild(closeBtn);
         el.style.display = 'block';
     }
-    function hideToolkitAlert() {
-        var el = byId('toolkitAlert');
-        if (el) el.style.display = 'none';
-    }
-    window.showToolkitAlert = showToolkitAlert;
-    window.hideToolkitAlert = hideToolkitAlert;
+    window.renderToolkitStatus = renderToolkitStatus;
 
     function formatLoginDuration(seconds) {
         seconds = Math.max(parseInt(seconds || 0, 10), 0);
@@ -579,7 +605,6 @@ window.replaceTableRows = function (tableId, items, addRowFn, fillFn) {
                 window.amroSession = { ready: !!data.ready, state: data.state || 'none', message: data.message || '', account: data.account || null, loginAt: data.login_at || null, duration: data.login_duration_seconds || 0 };
                 var badge = byId('amroStatus');
                 var alertBox = byId('amroAlert');
-                var duration = formatLoginDuration(data.login_duration_seconds);
                 if (badge) {
                     if (data.ready) { badge.textContent = '已登录 · ' + (data.account || '未登记'); badge.className = 'badge rounded-pill bg-success'; }
                     else if (data.state === 'probe_error') { badge.textContent = 'AMRO · 暂不可用'; badge.className = 'badge rounded-pill bg-warning text-dark'; }
@@ -587,10 +612,17 @@ window.replaceTableRows = function (tableId, items, addRowFn, fillFn) {
                     else { badge.textContent = 'AMRO · 未登录'; badge.className = 'badge rounded-pill bg-danger'; }
                 }
                 if (alertBox) {
-                    alertBox.className = data.ready ? 'topbar-alert topbar-info' : 'topbar-alert topbar-warn';
-                    alertBox.textContent = data.ready ? (data.message || ('登录账号：' + (data.account || '未登记') + '已登录') + ' · 登录时长：' + duration) : (data.message || 'AMRO 未登录');
-                    alertBox.style.display = 'block';
+                    if (data.ready) {
+                        alertBox.textContent = '';
+                        alertBox.style.display = 'none';
+                        alertBox.className = 'topbar-alert';
+                    } else {
+                        alertBox.className = 'topbar-alert topbar-warn';
+                        alertBox.textContent = data.message || 'AMRO 未登录';
+                        alertBox.style.display = 'block';
+                    }
                 }
+                renderToolkitStatus(data.toolkit);
                 return window.amroSession;
             })
             .catch(function () { window.amroSession.state = 'probe_error'; return window.amroSession; })
@@ -629,23 +661,14 @@ window.replaceTableRows = function (tableId, items, addRowFn, fillFn) {
             login.addEventListener('click', function () {
                 var baseline = { loginAt: window.amroSession.loginAt, account: window.amroSession.account };
                 if (loginPollTimer) window.clearInterval(loginPollTimer);
-                hideToolkitAlert();
                 window.safeToast('登录脚本已启动，请在 AMRO 页面完成登录', 'info', 8000);
                 window.location.href = 'ReqManLogin://' + window.location.host;
                 var startedAt = Date.now();
-                // 不检测协议是否安装：15 秒内会话仍未变化则给出内联引导，
-                // 已安装的话登录脚本通常会在此期间推进状态，提示自然被覆盖。
-                window.setTimeout(function () {
-                    if (!loginPollTimer) return;                 // 已成功，不再提示
-                    if (window.amroSession.ready && window.amroSession.loginAt !== baseline.loginAt) return;
-                    showToolkitAlert();
-                }, 15000);
                 loginPollTimer = window.setInterval(function () {
                     window.amroCheckNow().then(function (state) {
                         var isNew = state.ready && (!baseline.loginAt || state.loginAt !== baseline.loginAt || state.account !== baseline.account);
                         if (isNew) {
                             window.clearInterval(loginPollTimer); loginPollTimer = null;
-                            hideToolkitAlert();
                             window.safeToast('AMRO 登录成功', 'success', 5000);
                         }
                         else if (Date.now() - startedAt >= 300000) { window.clearInterval(loginPollTimer); loginPollTimer = null; window.safeToast('等待登录脚本超时，请确认已运行最新配置包', 'warning', 8000); }

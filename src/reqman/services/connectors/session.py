@@ -170,3 +170,51 @@ class LoginSessionStore:
                     self.path.unlink()
             except OSError:
                 logger.warning("清除登录凭证缓存失败: %s", self.path)
+
+
+PLAYWRIGHT_AMRO_DOMAIN = ".sichuanair.com"
+_SENSITIVE_COOKIE_NAMES = {"JSESSIONID", "_amro_sk"}
+
+
+def cookies_to_playwright_list(raw: object, domain: str = PLAYWRIGHT_AMRO_DOMAIN) -> list[dict]:
+    """把登录缓存中的 Cookie 统一成 Playwright add_cookies 可接受的列表。
+
+    schema v2 持久化结构是 ``{name: value}``；旧版/上传结构可能是 Playwright list。
+    会话 Cookie 没有持久化 domain/path，按 AMRO 主机补默认值。
+    """
+    if not raw:
+        return []
+
+    if isinstance(raw, dict):
+        items = [{"name": str(k), "value": str(v)} for k, v in raw.items()
+                 if isinstance(k, str) and k.strip() and v is not None and str(v).strip()]
+    elif isinstance(raw, list):
+        items = []
+        for c in raw:
+            if isinstance(c, dict) and c.get("name") and c.get("value") is not None:
+                items.append(dict(c))
+    else:
+        return []
+
+    out: list[dict] = []
+    for c in items:
+        name = str(c.get("name", "")).strip()
+        value = str(c.get("value", "")).strip()
+        if not name or not value:
+            continue
+        same = c.get("sameSite")
+        if same not in ("Strict", "Lax", "None"):
+            same = "Lax"
+        secure = bool(c.get("secure", True))
+        if same == "None":
+            secure = True
+        out.append({
+            "name": name,
+            "value": value,
+            "domain": str(c.get("domain") or domain),
+            "path": str(c.get("path") or "/"),
+            "secure": secure,
+            "httpOnly": bool(c.get("httpOnly", name in _SENSITIVE_COOKIE_NAMES)),
+            "sameSite": same,
+        })
+    return out

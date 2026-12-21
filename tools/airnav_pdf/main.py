@@ -85,12 +85,22 @@ def _access_code_candidates() -> list[Path]:
     return out
 
 
+def toolkit_version() -> str:
+    """配置包根 toolkit_version.txt；源码/旧包无文件时按 dev/未知处理。"""
+    try:
+        return (TOOL_DIR / "toolkit_version.txt").read_text(encoding="utf-8").strip() or "dev"
+    except OSError:
+        return "dev"
+
+
 def fetch_worklist(server: str, package_id: str, category: str) -> dict:
     """从 ReqMan 服务器拉取清单：目标飞机 + 按工卡/工卡组分组的 URL。"""
     url = f"{server.rstrip('/')}/generate/manuals-worklist"
     with httpx.Client(trust_env=False, timeout=30) as client:
         resp = client.get(url, params={"package_id": package_id, "category": category},
-                          headers={"X-Requested-With": "XMLHttpRequest"})
+                          headers={"X-Requested-With": "XMLHttpRequest",
+                                   "X-ReqMan-Local-Tool": "1",
+                                   "X-ReqMan-Toolkit-Version": toolkit_version()})
         resp.raise_for_status()
         body = resp.json()
     if not isinstance(body, dict) or not body.get("success"):
@@ -125,6 +135,22 @@ def _reset_pdf_name_reservations() -> None:
     """每批导出开始前清空占位表，避免长驻进程累积误判。"""
     with _pdf_name_lock:
         _pdf_names_reserved.clear()
+
+
+def _task_stem(entry: dict, index: int) -> str:
+    label = str(entry.get("label") or "").strip()
+    chapter = str(entry.get("chapter") or "").strip()
+    return safe_segment(label or chapter or f"manual_{index:02d}")
+
+
+def _duplicate_stem_keys(tasks: list[tuple[Path, dict, int, int]]):
+    """返回同组同名输出键集合；这些任务不能按默认文件名做续传跳过。"""
+    counts: dict[tuple[Path, str], int] = {}
+    for group_dir, entry, index, _seq in tasks:
+        key = (group_dir, _task_stem(entry, index))
+        counts[key] = counts.get(key, 0) + 1
+    duplicate_keys = {key for key, count in counts.items() if count > 1}
+    return duplicate_keys, counts
 
 
 def _unique_pdf(directory: Path, stem: str) -> Path:
@@ -262,7 +288,8 @@ _SEARCH_RETRY_INPLACE = {"搜索无结果", "搜索框未出现"}
 
 
 def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
-                index: int, force: bool, engine: str = "") -> dict:
+                index: int, force: bool, engine: str = "",
+                resume_existing: bool = True) -> dict:
     """导出一份手册（含其 EB/MT 附件），返回结果记录。
 
     断点续传：手册 PDF 已存在且非空则跳过（除非 force）。
@@ -272,16 +299,18 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
     chapter = str(entry.get("chapter") or "").strip()
     label = str(entry.get("label") or "").strip()
     stem = safe_segment(label or chapter or f"manual_{index:02d}")
-    # 断点续传：先看默认文件名是否已存在（存在即视为已导出，不另建 _2）
+    # 断点续传只适用于唯一名称任务；同名批次可能是不同章节/手册，
+    # 默认文件属于另一条任务，不能据此跳过。
     existing = group_dir / f"{stem}.pdf"
-    if not force and existing.exists() and existing.stat().st_size > 0:
+    if resume_existing and not force and existing.exists() and existing.stat().st_size > 0:
         return {
             "type": manual_type, "chapter": chapter, "label": label,
             "file": str(existing.relative_to(group_dir.parent)),
             "size": existing.stat().st_size, "attachments": 0,
             "status": "skip", "ms": 0, "err": "",
         }
-    if force:
+    if force and resume_existing:
+        # 同名批次共享 stem，清理会删掉前一份结果；因此只对唯一续传任务执行 purge。
         _purge_existing(group_dir, stem)
     pdf_path = _unique_pdf(group_dir, stem)
 
@@ -354,7 +383,7 @@ def _export_one(page, base_url: str, wc: str, group_dir: Path, entry: dict,
         # 附件跟随导出
         attachments = read_attachments(page)
         if attachments:
-            attach_dir = group_dir / f"{stem}_附件"
+            attach_dir = group_dir / f"{pdf_path.stem}_附件"
             attach_dir.mkdir(parents=True, exist_ok=True)
             ok_count = 0
             att_files: list[str] = []
@@ -433,7 +462,8 @@ def _bootstrap(page, airnav_base: str, code: str,
 
 def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_base: str,
             code: str, aircraft: tuple[str, str, str], headed: bool, force: bool,
-            out_dir: Path, results: list[dict], lock, engine: str = "") -> None:
+            out_dir: Path, results: list[dict], lock, engine: str = "",
+            duplicate_keys: set[tuple[Path, str]] | None = None) -> None:
     """一个工作线程：独立 Playwright + 浏览器，按切片处理任务。
 
     Playwright 同步 API 不是线程安全的，因此每个线程必须持有自己的
@@ -470,8 +500,11 @@ def _worker(worker_id: int, tasks: list[tuple[Path, dict, int, int]], airnav_bas
                 for group_dir, entry, index, seq in tasks:
                     tag = f"[w{worker_id}] {group_dir.name} / {entry.get('label') or entry.get('chapter')}"
                     try:
+                        task_stem = _task_stem(entry, index)
+                        resume_existing = (group_dir, task_stem) not in (duplicate_keys or set())
                         rec = _export_one(page, airnav_base, wc, group_dir, entry,
-                                          index, force, engine)
+                                          index, force, engine,
+                                          resume_existing=resume_existing)
                     except Exception as exc:  # noqa: BLE001 - 单份异常不影响整体
                         rec = {"type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
                                "label": entry.get("label", ""), "file": "", "size": 0,
@@ -514,51 +547,49 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
     started = time.monotonic()
     _reset_pdf_name_reservations()
 
-    tasks: list[tuple[Path, dict, int, int]] = []
+    airnav_tasks: list[tuple[Path, dict, int, int]] = []
+    material_tasks: list[tuple[Path, dict, int, int]] = []
     for group in worklist["groups"]:
         group_dir = out_dir / safe_segment(group.get("name") or "未命名")
         group_dir.mkdir(parents=True, exist_ok=True)
         for index, entry in enumerate(group.get("manuals") or [], 1):
             # 末位为全局序号：并发完成顺序不定，靠它还原稳定行序
-            tasks.append((group_dir, entry, index, len(tasks)))
+            seq = len(airnav_tasks) + len(material_tasks)
+            if str(entry.get("type") or "").strip().upper() == "MAT":
+                material_tasks.append((group_dir, entry, index, seq))
+            else:
+                airnav_tasks.append((group_dir, entry, index, seq))
 
+    tasks = airnav_tasks
+    duplicate_keys, _stem_counts = _duplicate_stem_keys(tasks)
     total = len(tasks)
-    if total == 0:
+    if total == 0 and not material_tasks:
         return [], [], 0.0
     # 磁盘预检：已导出的先归类，避免无谓启动浏览器（断点续传的主要收益）
     if not force:
         pending: list[tuple[Path, dict, int, int]] = []
         pre_skipped: list[dict] = []
         for group_dir, entry, index, seq in tasks:
-            label = str(entry.get("label") or "").strip()
-            chapter = str(entry.get("chapter") or "").strip()
-            stem = safe_segment(label or chapter or f"manual_{index:02d}")
+            stem = _task_stem(entry, index)
             existing = group_dir / f"{stem}.pdf"
-            if existing.exists() and existing.stat().st_size > 0:
+            is_duplicate_name = (group_dir, stem) in duplicate_keys
+            if not is_duplicate_name and existing.exists() and existing.stat().st_size > 0:
                 pre_skipped.append({
-                    "type": entry.get("type", ""), "chapter": chapter, "label": label,
+                    "type": entry.get("type", ""), "chapter": entry.get("chapter", ""),
+                    "label": entry.get("label", ""),
                     "file": str(existing.relative_to(out_dir)),
                     "size": existing.stat().st_size, "attachments": 0,
                     "attachment_files": [], "status": "skip", "ms": 0, "err": "", "_seq": seq,
                 })
             else:
+                # 同名任务全部进入导出，由 _unique_pdf 分配 _2/_3，不能按首个 PDF 续传跳过。
                 pending.append((group_dir, entry, index, seq))
         if pre_skipped:
             print(f">> {len(pre_skipped)} 份已存在，跳过；待导出 {len(pending)} 份", flush=True)
         tasks = pending
         total = len(tasks)
-        if total == 0:
-            return pre_skipped, [], time.monotonic() - started
     else:
         pre_skipped = []
-
-    workers = max(1, min(concurrency, total))
-    print(f">> 任务 {total} 份，并发 {workers}", flush=True)
-
-    # 轮转切分，尽量均衡
-    slices: list[list[tuple[Path, dict, int, int]]] = [[] for _ in range(workers)]
-    for i, task in enumerate(tasks):
-        slices[i % workers].append(task)
 
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -568,17 +599,42 @@ def export_category(worklist: dict, out_dir: Path, headed: bool = False,
     fatal: list[str] = []
     aircraft = (msn, reg, fsn)
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(_worker, wid + 1, slices[wid], airnav_base, code, aircraft,
-                        headed, force, out_dir, results, lock, engine)
-            for wid in range(workers)
-        ]
-        for fut in futures:
-            try:
-                fut.result()
-            except Exception as exc:  # noqa: BLE001 - 单线程异常不影响其余线程
-                print(f">> [并发] 某线程异常退出：{str(exc)[:100]}", flush=True)
+    if total:
+        workers = max(1, min(concurrency, total))
+        print(f">> AirNavX 任务 {total} 份，并发 {workers}", flush=True)
+
+        # 轮转切分，尽量均衡
+        slices: list[list[tuple[Path, dict, int, int]]] = [[] for _ in range(workers)]
+        for i, task in enumerate(tasks):
+            slices[i % workers].append(task)
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(_worker, wid + 1, slices[wid], airnav_base, code, aircraft,
+                            headed, force, out_dir, results, lock, engine, duplicate_keys)
+                for wid in range(workers)
+            ]
+            for fut in futures:
+                try:
+                    fut.result()
+                except Exception as exc:  # noqa: BLE001 - 单线程异常不影响其余线程
+                    print(f">> [并发] 某线程异常退出：{str(exc)[:100]}", flush=True)
+
+    # 材料号：不走 AirNavX；AMRO 未登录时由导出模块返回明确提示，不影响 PDF 结果
+    if material_tasks:
+        print(f">> 材料号 AMRO 截图 {len(material_tasks)} 项", flush=True)
+        try:
+            from amro_material import export_material_entries
+            mat_results = export_material_entries(
+                worklist, material_tasks, headed=headed, force=force)
+        except Exception as exc:  # noqa: BLE001 - 材料号流程整体异常也要落 manifest
+            mat_results = [{
+                "type": e.get("type", "MAT"), "chapter": str(e.get("chapter") or ""),
+                "label": str(e.get("label") or ""), "file": "", "size": 0,
+                "attachments": 0, "attachment_files": [], "status": "fail",
+                "ms": 0, "err": f"AMRO 材料号查询失败：{str(exc)[:160]}", "_seq": seq,
+            } for _g, e, _i, seq in material_tasks]
+        results.extend(mat_results)
 
     # 按任务序号还原稳定行序，便于两次结果对比
     merged = pre_skipped + results
@@ -629,6 +685,10 @@ def main() -> int:
         parser.error("缺少 --package / --category（或提供 --protocol-url）")
 
     worklist = fetch_worklist(server, package_id, category)
+    toolkit_info = worklist.get("toolkit") or {}
+    if toolkit_info.get("update_available"):
+        print("\n[配置工具包更新] " + str(toolkit_info.get("message") or "配置工具包有更新，请重新下载配置工具包。"))
+        print("下载地址：" + server.rstrip("/") + str(toolkit_info.get("download_url") or "/toolkit/setup-package") + "\n", flush=True)
     # AirNavX 地址优先服务器下发，其次命令行，最后兜底常量
     airnav_base = (worklist.get("airnav_base") or args.airnav_base
                    or DEFAULT_AIRNAV_BASE).rstrip("/")

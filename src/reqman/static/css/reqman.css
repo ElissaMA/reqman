@@ -593,3 +593,25 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .topbar-alert .toolbar-alert-close:focus-visible { outline: none; box-shadow: var(--rm-focus); border-radius: 3px; }
 .topbar-alert a { color: inherit; font-weight: 600; text-decoration: underline; }
 .topbar-alert code { padding: 1px 3px; background: rgba(255,255,255,.7); border-radius: 3px; font-size: 11px; }
+
+.toolkit-update-alert { max-width: 520px; }
+.btn-toolkit-update {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #d93025;
+  color: #fff !important;
+  font-weight: 700;
+  text-decoration: none;
+  animation: toolkit-flash 1s steps(2, start) infinite;
+}
+.btn-toolkit-update:hover,
+.btn-toolkit-update:focus-visible { background: #b3261e; color: #fff; }
+@keyframes toolkit-flash {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(217, 48, 37, .55); }
+  50% { opacity: .72; box-shadow: 0 0 0 5px rgba(217, 48, 37, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-toolkit-update { animation: none; }
+}

@@ -15,8 +15,11 @@ import io
 import zipfile
 from pathlib import Path
 
+from ..config import TOOLKIT_VERSION
+
 PROTOCOL_LOGIN = "ReqManLogin"
 PROTOCOL_MANUALS = "ReqManManuals"
+PROTOCOL_UPDATE = "ReqManUpdate"
 
 # 两个工具共同依赖（与 scripts/requirements-login.txt 保持一致）
 REQUIREMENTS = """httpx>=0.27
@@ -133,6 +136,9 @@ def _register_protocol_bat() -> str:
         f'reg add "HKCU\\Software\\Classes\\{PROTOCOL_MANUALS}" /ve /d "URL:{PROTOCOL_MANUALS} Protocol" /f\r\n'
         f'reg add "HKCU\\Software\\Classes\\{PROTOCOL_MANUALS}" /v "URL Protocol" /f\r\n'
         f'reg add "HKCU\\Software\\Classes\\{PROTOCOL_MANUALS}\\shell\\open\\command" /ve /d "\\"%~dp0start_manuals.bat\\" \\"%%1\\"" /f\r\n'
+        f'reg add "HKCU\\Software\\Classes\\{PROTOCOL_UPDATE}" /ve /d "URL:{PROTOCOL_UPDATE} Protocol" /f\r\n'
+        f'reg add "HKCU\\Software\\Classes\\{PROTOCOL_UPDATE}" /v "URL Protocol" /f\r\n'
+        f'reg add "HKCU\\Software\\Classes\\{PROTOCOL_UPDATE}\\shell\\open\\command" /ve /d "\\"%~dp0update_toolkit.bat\\" \\"%%1\\"" /f\r\n'
         "if errorlevel 1 (\r\n"
         "    echo.\r\n"
         "    echo [FAILED] If antivirus blocked it, allow the operation and retry.\r\n"
@@ -140,9 +146,10 @@ def _register_protocol_bat() -> str:
         "    exit /b 1\r\n"
         ")\r\n"
         "echo.\r\n"
-        "echo Registered both protocols, pointing to this folder:\r\n"
+        "echo Registered protocols, pointing to this folder:\r\n"
         "echo   ReqManLogin   -^> start_login.bat    (AMRO login)\r\n"
         "echo   ReqManManuals -^> start_manuals.bat  (reference manuals)\r\n"
+        "echo   ReqManUpdate  -^> update_toolkit.bat (toolkit updater)\r\n"
         "echo.\r\n"
         "echo [NOTE] Moving or deleting this folder breaks the protocols; re-run this file.\r\n"
         "echo [SETUP] Preparing runtime (1-2 minutes on first run)...\r\n"
@@ -320,13 +327,21 @@ def build_toolkit(server_url: str) -> bytes:
         # AMRO 登录
         zf.writestr("amro_login.py", _login_py_template(server_url))
         zf.writestr("start_login.bat", _start_login_bat())
-        # 参考手册导出
-        for name in ("main.py", "browser.py"):
+        # 参考手册导出（所有 tools/airnav_pdf 运行时模块都必须显式进包）
+        for name in ("main.py", "browser.py", "amro_material.py"):
             zf.writestr(name, (tool_dir / name).read_text(encoding="utf-8"))
         # 章节号归一化/校验逻辑与服务器共用同一份源码，避免两边规则漂移
         chapter_src = Path(__file__).resolve().parents[1] / "services" / "manual_chapter.py"
         if chapter_src.is_file():
             zf.writestr("manual_chapter.py", chapter_src.read_text(encoding="utf-8"))
+        zf.writestr("toolkit_version.txt", TOOLKIT_VERSION + "\n")
         zf.writestr("start_manuals.bat", _start_manuals_bat())
+        toolkit_dir = root / "tools" / "toolkit"
+        update_bat = (toolkit_dir / "update_toolkit.bat").read_text(encoding="utf-8")
+        update_bat = update_bat.replace("__SERVER_URL__", server_url)
+        update_ps1 = (toolkit_dir / "update_worker.ps1").read_text(encoding="utf-8")
+        for name, content in (("update_toolkit.bat", update_bat), ("update_worker.ps1", update_ps1)):
+            normalized = content.replace("\r\n", "\n").replace("\n", "\r\n")
+            zf.writestr(name, normalized)
     buf.seek(0)
     return buf.getvalue()

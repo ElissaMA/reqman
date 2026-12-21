@@ -85,19 +85,6 @@
     <div class="card-header"><div><h2>备用工具航材</h2><p class="section-description">核对备用项后，可在导出文件中继续处理。</p></div><span class="page-count">{{ spare_groups|length }} 个专业</span></div>
     <div class="card-body p-0"><div class="table-responsive"><table class="table table-bordered table-sm mb-0"><thead><tr><th>定检专业（备用）</th><th>航材名称</th><th>件号</th><th>工作名称</th><th>数量</th><th>备注</th><th>库存情况</th><th>调配数量</th><th>MCC调配反馈</th></tr></thead><tbody>{% if spare_groups %}{% for category, items in spare_groups %}{% for s in items %}<tr>{% if loop.first %}<td rowspan="{{ items|length }}" class="text-center fw-bold align-middle">{{ category }}</td>{% endif %}<td>{{ s.material_name or s.device_name or '' }}</td><td>{{ s.part_number }}</td><td>{{ work_name(s) }}</td><td>{{ s.quantity }}</td><td>{{ remark_display(s) }}</td><td class="bg-light text-center small"></td><td class="bg-light text-center small"></td><td class="bg-light text-center small"></td></tr>{% endfor %}{% endfor %}{% else %}{% for category in categories %}<tr><td class="text-center fw-bold align-middle">{{ category }}</td><td class="text-muted">暂无</td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td><td class="bg-light"></td></tr>{% endfor %}{% endif %}</tbody></table></div></div>
 </div>
-
-{# 未安装时的内联提示：不打断操作，随点击出现 #}
-<div id="manualToolkitHint" class="inline-hint" style="display:none" role="status" aria-live="polite">
-    <span class="inline-hint-mark" aria-hidden="true">i</span>
-    <span class="inline-hint-text">
-        未能唤起本地导出工具。若这是首次使用，请先
-        <a href="/toolkit/setup-package" data-download>下载配置工具包</a>
-        ，解压后双击 <code>register_protocol.bat</code>（约 1-2 分钟），再回来重试。
-    </span>
-    <button type="button" class="inline-hint-close" aria-label="关闭提示"
-            onclick="document.getElementById('manualToolkitHint').style.display='none'">&times;</button>
-</div>
-
 {% endif %}
 {% endblock %}
 
@@ -142,14 +129,8 @@ window.addEventListener('message', function(event) { if (event.data && event.dat
             '/?package=' + encodeURIComponent(PACKAGE_ID) +
             '&category=' + encodeURIComponent(category);
 
-        // 不检测是否安装（浏览器无法可靠判断自定义协议）：
-        // 触发协议后若窗口未出现，用内联提示给出下一步，不打断操作。
+        // 浏览器无法可靠判断自定义协议是否启动；只负责唤起，不做失败猜测/定时器提示。
         window.location.href = target;
-        var hint = document.getElementById('manualToolkitHint');
-        if (hint) {
-            hint.style.display = 'flex';
-            window.__toolkitHintShownAt = Date.now();
-        }
     });
 })();
 </script>

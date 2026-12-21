@@ -32,17 +32,20 @@ TYPE_PNR = "PNR"          # 件号：搜索后取首个非 PNR 结果（IPC-MF /
 # 互换性：取 PNR 卡片本身，打印右侧「件号互换性」面板（Part/Vendor/Supplier 等）。
 # 与 TYPE_PNR 用途不同：PNR 查「该件用在哪个图」，本类型查「该件号的互换性与厂商信息」。
 TYPE_PNR_IPC = "PNR-IPC"
-MANUAL_TYPES = (TYPE_AMM, TYPE_IPC, TYPE_PNR, TYPE_PNR_IPC)
-# 搜索时使用的前缀（AirNavX 结果首条以 AMM / IPC-* 开头，用于强校验）
-SEARCH_PREFIX = {TYPE_AMM: "TASK", TYPE_IPC: "FIG.", TYPE_PNR: "", TYPE_PNR_IPC: ""}
-# 结果卡片应包含的类型标识
-RESULT_MARKER = {TYPE_AMM: "AMM", TYPE_IPC: "IPC-", TYPE_PNR: "", TYPE_PNR_IPC: "PNR"}
+# 材料号：来自 AMM Consumable Materials 表 REFERENCE（如 CP1039），在 AMRO 件号库存管理查询截图
+TYPE_MAT = "MAT"
+MANUAL_TYPES = (TYPE_AMM, TYPE_IPC, TYPE_PNR, TYPE_PNR_IPC, TYPE_MAT)
+# 搜索时使用的前缀（AirNavX 结果首条以 AMM / IPC-* 开头，用于强校验）；MAT 不走 AirNavX
+SEARCH_PREFIX = {TYPE_AMM: "TASK", TYPE_IPC: "FIG.", TYPE_PNR: "", TYPE_PNR_IPC: "", TYPE_MAT: ""}
+# 结果卡片应包含的类型标识；MAT 无 AirNavX 结果标识
+RESULT_MARKER = {TYPE_AMM: "AMM", TYPE_IPC: "IPC-", TYPE_PNR: "", TYPE_PNR_IPC: "PNR", TYPE_MAT: ""}
 # 输入框占位提示
 TYPE_PLACEHOLDER = {
     TYPE_AMM: "例如 71-13-00-010-010-A",
     TYPE_IPC: "例如 24-21-51-81B",
     TYPE_PNR: "例如 NAS1149F0332P",
     TYPE_PNR_IPC: "例如 245512-5",
+    TYPE_MAT: "例如 CP1039",
 }
 # 说明：不再有 HTML_PATTERN。
 # 历史坑：曾按类型生成前端 pattern 属性，无 pattern 的类型会渲染成 pattern=""，
@@ -54,6 +57,7 @@ TYPE_HINT = {
     TYPE_IPC: "如 24-21-51-81B；仅做基本校验",
     TYPE_PNR: "件号无格式要求，如 NAS1149F0332P；导出首个 IPC-MF/IF 页面",
     TYPE_PNR_IPC: "件号无格式要求，如 245512-5；导出该件号的互换性（PNR-IPC）页面",
+    TYPE_MAT: "Consumable Materials 表 REFERENCE 列材料号，如 CP1039；在 AMRO 件号库存管理按 A320 查询并截图",
 }
 
 # 类型显示名（下拉选项与只读展示共用，避免「下拉写件号、详情写 PNR」的不一致）
@@ -62,6 +66,7 @@ TYPE_LABEL = {
     TYPE_IPC: "IPC",
     TYPE_PNR: "件号",
     TYPE_PNR_IPC: "互换性",
+    TYPE_MAT: "材料号",
 }
 
 # 以下正则**仅用于 detect_type 的粘贴自动识别**，不参与校验。

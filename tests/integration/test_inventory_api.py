@@ -726,6 +726,7 @@ class TestManualsEndpoints:
         assert data["airnav_base"] == config.AIRNAV_BASE_URL
         assert data["category"] == "发动机"
         assert data["engine"] == "CFM56-5B"
+        assert data["amro_base"].endswith("/views/home.shtml")
         assert data["groups"] and data["groups"][0]["manuals"]
 
     def test_worklist_rejects_unknown_category(self, client, store):

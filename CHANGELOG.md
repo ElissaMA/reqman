@@ -8,6 +8,8 @@
 
 ## [3.10.12] - Unreleased
 
+- fix: 配置工具包补打包 amro_material.py 与 toolkit_version.txt；本地工具按日期版本上报并在页头提示更新；AMRO 已登录成功不再显示重复长提示；清理 start.bat/start.sh 旧 V3.x 硬编码横幅，启动只显示当前应用版本
+- feat: 参考手册新增「材料号」类型（MAT，手工录入 CP 号，不做自动识别/PDF 抽取）；本机导出在 AMRO 件号库存管理按 A320 查询并截图随组输出，未登录 AMRO 时跳过材料号并提示先登录，不使用持久化 AMRO 配置；worklist 仅对本机导出工具在有现存会话时下发一次性内存 cookies
 - feat: 特检开工构型卡 `GX-TJ` 与机体 `GX-JT`、电子 `GX-DZ` 同为固定 GX 构型，`_pick_gx_items` 默认随所有工作包匹配（不按机型写特殊判断；缺卡/作废自动跳过）；`GX-TJ` 以 category=特检、is_gx 进入 matched，特检专业手册导出/计数自然包含其 3 条开工构型手册，V2500/CFM 暂无独立特检构型编码
 - feat: PW 发动机 IPC/PIPC 导出适配：`manual_chapter` 新增 `is_pw_engine`、PIPC 固定目录常量（`PW1127G-JM · PRATT WHITNEY`）与结果卡识别/选卡纯函数；`/generate/manuals-worklist` 下发 `engine`；本机工具 `export_category → _worker → _export_one → search_document` 透传发动机型号，PW 的 IPC 结果接受 PIPC 标识并优先选择 PIPC / PW ENGINE 卡，V2500/CFM 维持原流程
 - docs: 站内操作说明补充特检 GX-TJ 默认匹配与 PW IPC/PIPC 自动进入普惠目录；README 同步开工构型与 AirNavX 导出说明（输出仍为桌面文件夹、不打包 ZIP）

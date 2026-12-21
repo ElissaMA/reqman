@@ -93,6 +93,7 @@
             <li>工卡组内的参考手册按组规则处理：组内工卡以工卡组的清单为准。</li>
             <li><strong>特检开工构型</strong>：<code>GX-TJ</code> 与机体 <code>GX-JT</code>、电子 <code>GX-DZ</code> 同为固定构型卡，工作包默认匹配；特检专业导出时随手册清单一起输出（V2500/CFM 暂无独立特检构型编码）。</li>
             <li><strong>PW 发动机 IPC / PIPC</strong>：PW 系列的 IPC 在 AirNavX 中为 PIPC（普惠发动机图解零件目录，固定按 <code>PW1127G-JM · PRATT WHITNEY</code> 目录进入）；导出时自动识别并选择 PIPC/PW 结果，无需手改章节号。</li>
+            <li><strong>材料号查询</strong>：手册类型手工选择「材料号」并填写 CP 号（来自 AMM Consumable Materials 表）；导出时在 AMRO 件号库存管理按 A320 查询并截图，随本组参考手册输出。AMRO 未登录时材料号跳过并提示先登录，其它手册不受影响；系统不保存 AMRO 持久配置。</li>
         </ul>
 
         <h3 id="guide-manual-setup" class="guide-subhead">2. 首次配置</h3>

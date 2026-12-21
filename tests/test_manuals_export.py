@@ -527,9 +527,9 @@ class TestManualMetaSingleSource:
         from reqman.services import manual_chapter as mc
 
         # 四类都必须有提示与占位（前端切换类型时依赖它们）
-        assert set(mc.MANUAL_TYPES) == {"AMM", "IPC", "PNR", "PNR-IPC"}
-        assert set(mc.TYPE_HINT) == {"AMM", "IPC", "PNR", "PNR-IPC"}
-        assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC", "PNR", "PNR-IPC"}
+        assert set(mc.MANUAL_TYPES) == {"AMM", "IPC", "PNR", "PNR-IPC", "MAT"}
+        assert set(mc.TYPE_HINT) == {"AMM", "IPC", "PNR", "PNR-IPC", "MAT"}
+        assert set(mc.TYPE_PLACEHOLDER) == {"AMM", "IPC", "PNR", "PNR-IPC", "MAT"}
         # 前端 pattern 机制已移除：空 pattern 属性会被浏览器当成「只允许空串」，
         # 曾导致件号/互换性行永远校验失败、整张表单无法提交。
         assert not hasattr(mc, "HTML_PATTERN")
@@ -1094,3 +1094,189 @@ class TestPwEngineAndPipcSelection:
         ]
         # 章节 24-21-51-51 只命中首条 IPC-MF；IPC-IF 是相邻 50 图，不能按章节误选
         assert choose_ipc_card_index(cards, "24-21-51-51", "PW1100") == 0
+
+
+class TestMaterialNumberManual:
+    """材料号（MAT）：手工类型/录入，不做 CP 自动识别；未登录 AMRO 时只提示不启动浏览器。"""
+
+    def test_mat_type_manual_only(self):
+        from reqman.services.manual_chapter import (
+            MANUAL_TYPES,
+            TYPE_LABEL,
+            TYPE_MAT,
+            TYPE_PLACEHOLDER,
+            detect_type,
+            normalize_chapter,
+            validate_chapter,
+        )
+        assert TYPE_MAT == "MAT"
+        assert "MAT" in MANUAL_TYPES and TYPE_LABEL["MAT"] == "材料号"
+        assert TYPE_PLACEHOLDER["MAT"]
+        assert normalize_chapter(" cp1039 ", TYPE_MAT) == "CP1039"
+        ok, msg = validate_chapter("CP1039", TYPE_MAT)
+        assert ok, msg
+        # 明确不做自动识别：CP 号只能由用户手工选择材料号类型
+        assert detect_type("CP1039") == ""
+
+    def test_export_material_requires_amro_login(self, tmp_path):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "airnav_pdf"))
+        from amro_material import NOT_LOGGED_ERR, export_material_entries
+
+        group_dir = tmp_path / "孔探卡"
+        entries = [(group_dir, {"type": "MAT", "chapter": "CP1039", "label": "acetone"}, 1, 7)]
+        results = export_material_entries({"amro_logged_in": False}, entries)
+        assert len(results) == 1
+        r = results[0]
+        assert r["status"] == "fail" and r["chapter"] == "CP1039" and r["_seq"] == 7
+        assert NOT_LOGGED_ERR in r["err"] and "AMRO 未登录" in r["err"]
+
+
+class TestToolkitPackagingAndVersion:
+    """配置工具包必须包含本机运行时模块，并按日期版本上报/提示更新。"""
+
+    def test_zip_contains_all_runtime_modules_and_version(self):
+        import io
+        import zipfile
+
+        from reqman.config import TOOLKIT_VERSION
+        from reqman.services.toolkit_package import build_toolkit
+
+        root = Path(__file__).resolve().parents[1]
+        zf = zipfile.ZipFile(io.BytesIO(build_toolkit("http://toolkit-test")))
+        names = set(zf.namelist())
+
+        for module in (root / "tools" / "airnav_pdf").glob("*.py"):
+            if module.name != "__init__.py":
+                assert module.name in names, f"{module.name} 未打进配置工具包"
+        assert "manual_chapter.py" in names
+        assert "toolkit_version.txt" in names
+        assert zf.read("toolkit_version.txt").decode("utf-8").strip() == TOOLKIT_VERSION
+        assert b"export_material_entries" in zf.read("amro_material.py")
+
+    def test_toolkit_date_version_status(self):
+        from reqman.services import toolkit_status
+
+        latest = "2026.12.21"
+        unknown = toolkit_status.record_report("192.0.2.10", "", latest)
+        assert unknown["update_available"] is True
+        assert ("未检测到" in unknown["message"] or "重新下载" in unknown["message"])
+
+        old = toolkit_status.record_report("192.0.2.11", "2026.12.20", latest)
+        assert old["update_available"] is True
+
+        current = toolkit_status.record_report("192.0.2.12", latest, latest)
+        assert current["update_available"] is False
+
+        dev = toolkit_status.record_report("192.0.2.13", "dev", latest)
+        assert dev["update_available"] is False
+
+        no_report = toolkit_status.get_status("192.0.2.99", latest)
+        assert no_report["reported"] is False
+        assert no_report["update_available"] is False
+
+
+class TestCookieShapeAndToolkitAlerts:
+    def test_server_cookie_dict_to_playwright_list(self):
+        from reqman.services.connectors.session import cookies_to_playwright_list
+
+        cookies = cookies_to_playwright_list({
+            "JSESSIONID": "session-value",
+            "_amro_sk": "sk-value",
+            "_udid": "udid-value",
+            "i18next": "zh",
+        })
+        assert len(cookies) == 4
+        assert {c["name"] for c in cookies} == {"JSESSIONID", "_amro_sk", "_udid", "i18next"}
+        assert all(c["domain"] == ".sichuanair.com" for c in cookies)
+        assert all(c["path"] == "/" and c["sameSite"] == "Lax" for c in cookies)
+        assert all("value" in c and c["value"] for c in cookies)
+
+    def test_local_normalize_accepts_dict_and_list(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "airnav_pdf"))
+        from amro_material import _normalize_cookies
+
+        as_dict = _normalize_cookies({"JSESSIONID": "a", "_amro_sk": "b"})
+        assert len(as_dict) == 2
+        assert as_dict[0]["domain"] == ".sichuanair.com"
+        as_list = _normalize_cookies([{"name": "x", "value": "y"}])
+        assert as_list[0]["name"] == "x"
+        assert _normalize_cookies({}) == []
+
+    def test_no_automatic_protocol_failure_alerts(self):
+        root = Path(__file__).resolve().parents[1]
+        form = (root / "src/reqman/templates/generate/form.html").read_text(encoding="utf-8")
+        js = (root / "src/reqman/static/js/reqman.js").read_text(encoding="utf-8")
+        assert "manualToolkitHint" not in form
+        assert "showToolkitAlert" not in js
+        assert "未能唤起本地工具" not in js
+        assert "renderToolkitStatus" in js
+
+
+    def test_amro_entry_url_normalizes_login_shell(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "airnav_pdf"))
+        from amro_material import AMRO_WEB_HOME_URL, amro_entry_url
+
+        assert amro_entry_url("") == AMRO_WEB_HOME_URL
+        assert amro_entry_url("https://me.sichuanair.com") == AMRO_WEB_HOME_URL
+        assert amro_entry_url("https://me.sichuanair.com/") == AMRO_WEB_HOME_URL
+        assert amro_entry_url("https://me.sichuanair.com/login.shtml") == AMRO_WEB_HOME_URL
+        assert amro_entry_url("https://me.sichuanair.com/views/home.shtml") == AMRO_WEB_HOME_URL
+        deep = "https://me.sichuanair.com/views/part-number?plugin=MM_PARTNUMBERCHAXUN_LIST"
+        assert amro_entry_url(deep) == deep
+
+
+class TestDuplicateManualNaming:
+    def test_duplicate_stem_keys_and_unique_pdf_suffix(self, tmp_path):
+        import main as tool
+
+        tool._reset_pdf_name_reservations()
+        group = tmp_path / "CSCA320"
+        group.mkdir()
+        e1 = {"type":"AMM", "chapter":"28-22-00-710-001", "label":"同名手册"}
+        e2 = {"type":"AMM", "chapter":"28-22-00-710-002", "label":"同名手册"}
+        tasks = [(group, e1, 1, 0), (group, e2, 2, 1)]
+
+        dup_keys, counts = tool._duplicate_stem_keys(tasks)
+        stem = tool._task_stem(e1, 1)
+        assert stem == "同名手册"
+        assert counts[(group, stem)] == 2
+        assert (group, stem) in dup_keys
+
+        first = tool._unique_pdf(group, stem)
+        first.write_bytes(b"pdf")
+        tool._reset_pdf_name_reservations()
+        second = tool._unique_pdf(group, stem)
+        assert first.name == "同名手册.pdf"
+        assert second.name == "同名手册_2.pdf"
+
+    def test_amro_material_uses_exact_combogrid_entry(self):
+        root = Path(__file__).resolve().parents[1]
+        src = (root / "tools" / "airnav_pdf" / "amro_material.py").read_text(encoding="utf-8")
+        assert "mm_partnumber_list.shtml" in src
+        assert "I_MATER_NO_FLEET" in src
+        assert "#seach" in src
+        assert "input[type='text']:visible" not in src
+
+
+    def test_material_base_code_strips_a320_suffix(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "airnav_pdf"))
+        from amro_material import material_base_code
+
+        assert material_base_code("03ABA1") == "03ABA1"
+        assert material_base_code(" 03ABA1 ") == "03ABA1"
+        assert material_base_code("03ABA1(A320)") == "03ABA1"
+        assert material_base_code("03ABA1（A320）") == "03ABA1"
+        assert material_base_code("") == ""
+
+
+    def test_amro_easyui_query_flow_strings(self):
+        root = Path(__file__).resolve().parents[1]
+        src = (root / "tools" / "airnav_pdf" / "amro_material.py").read_text(encoding="utf-8")
+        assert "keyHandler.query" in src
+        assert "selectRow" in src
+        assert "I_MATER_NO_FLEET" in src
+        assert "a#seach.searchBtn" in src

@@ -7,9 +7,20 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, flash, redirect, render_template, request, send_file
 
-from ..config import AIRNAV_BASE_URL, CATEGORIES, CATEGORY_ORDER, CONDITION_DEFAULTS, CONDITIONS, OUTPUT_DIR
+from ..config import (
+    AIRNAV_BASE_URL,
+    AMRO_WEB_HOME_URL,
+    CATEGORIES,
+    CATEGORY_ORDER,
+    CONDITION_DEFAULTS,
+    CONDITIONS,
+    OUTPUT_DIR,
+    TOOLKIT_VERSION,
+)
+from ..services import toolkit_status
 from ..services.amro_sync import build_package_label
 from ..services.checklist_generator import generate_chemical_list, generate_tool_list
+from ..services.connectors.session import cookies_to_playwright_list
 from ..services.form_generator import generate_form
 from ..services.manuals_service import collect_manuals
 from ..services.manuals_service import summary as manuals_summary_of
@@ -455,7 +466,23 @@ def manuals_worklist():
     groups = collect_manuals(store, pkg_data, category)
     if not groups:
         return api_error("该专业下没有配置参考手册地址", "NO_MANUALS", 404)
-    return api_success(data={
+
+    # AMRO 材料号截图：仅本机导出工具（带专用请求头）在有现存 AMRO 登录会话时拿到内存 cookies；
+    # 浏览器预览/普通 worklist 响应不下发 cookies，也不做持久化浏览器配置。
+    inventory = current_app.extensions.get("inventory_service")
+    amro_session = inventory.session_store.load() if inventory else None
+    amro_cookies = cookies_to_playwright_list((amro_session or {}).get("cookies"))
+    amro_logged_in = bool(amro_cookies)
+    local_tool = request.headers.get("X-ReqMan-Local-Tool") == "1" or request.args.get("local_tool") == "1"
+    toolkit_version_header = request.headers.get("X-ReqMan-Toolkit-Version", "").strip()
+    if local_tool:
+        toolkit_info = toolkit_status.record_report(
+            request.remote_addr or "", toolkit_version_header, TOOLKIT_VERSION,
+            package_id=package_id, category=category)
+    else:
+        toolkit_info = toolkit_status.get_status(request.remote_addr or "", TOOLKIT_VERSION)
+
+    data = {
         "package": pkg_data.get("description") or package_id,
         "category": category,
         "reg": reg,
@@ -465,5 +492,13 @@ def manuals_worklist():
         # AirNavX 站点根地址由服务器配置下发：本地工具不再自己硬编码，
         # 避免服务器改域名而本地仍连旧地址（会话 Cookie 不共享会全线失败）。
         "airnav_base": AIRNAV_BASE_URL,
+        # 字段名保留 amro_base 兼容已部署本地工具；值必须是浏览器可进入的 AMRO 首页。
+        # 传站点根 origin 会落到 login.shtml 外壳，即使 Cookie 仍有效。
+        "amro_base": AMRO_WEB_HOME_URL,
+        "amro_logged_in": amro_logged_in,
+        "toolkit": toolkit_info,
         "groups": groups,
-    })
+    }
+    if local_tool and amro_logged_in:
+        data["amro_cookies"] = amro_cookies
+    return api_success(data=data)

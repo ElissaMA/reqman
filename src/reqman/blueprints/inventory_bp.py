@@ -16,8 +16,9 @@ from ..config import (
     AMRO_LOGIN_VERSION,
     AMRO_PUBLIC_URL,
     OUTPUT_DIR,
+    TOOLKIT_VERSION,
 )
-from ..services import amro_sync
+from ..services import amro_sync, toolkit_status
 from ..utils.error_handlers import ValidationError, is_ajax
 from ..utils.messages import MESSAGES
 from ..utils.response import api_error, api_success
@@ -90,6 +91,7 @@ def session_status():
         "login_at": status.get("login_at"),
         "last_checked_at": status.get("last_checked_at"),
         "login_duration_seconds": status.get("login_duration_seconds", 0),
+        "toolkit": toolkit_status.get_status(request.remote_addr or "", TOOLKIT_VERSION),
     }
     if state == "valid":
         data["message"] = MESSAGES["P5"].format(account=account)
