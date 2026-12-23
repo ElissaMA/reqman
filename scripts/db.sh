@@ -6,7 +6,7 @@
 #   bash scripts/db.sh restore             # 恢复最近一次备份
 #   bash scripts/db.sh restore <文件>      # 恢复指定备份
 #   bash scripts/db.sh list                # 列出所有备份
-#   bash scripts/db.sh clean [天数]        # 清理过期备份（默认28天）
+#   bash scripts/db.sh clean [天数]        # 清理过期备份（默认7天）
 #
 set -euo pipefail
 
@@ -15,7 +15,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BACKUP_DIR="${PROJECT_DIR}/data/backups"
 DB_FILE="${PROJECT_DIR}/data/reqman_db.json"
 RT_FILE="${PROJECT_DIR}/data/reqman_db_runtime.json"  # 运行时文件（计数器/索引/工作包）
-KEEP_DAYS=28  # 默认保留4周
+KEEP_DAYS=7  # 历史备份保留 7 天
 
 # ---------- 辅助函数 ----------
 log()  { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
@@ -32,14 +32,17 @@ do_backup() {
     BACKUP_FILE="${BACKUP_DIR}/reqman_db_${TIMESTAMP}.json.gz"
 
     gzip -c "$DB_FILE" > "$BACKUP_FILE"
+    gzip -t "$BACKUP_FILE" || { rm -f "$BACKUP_FILE"; die "核心备份压缩校验失败: $BACKUP_FILE"; }
     if [ -f "$RT_FILE" ]; then
         gzip -c "$RT_FILE" > "${BACKUP_DIR}/reqman_db_runtime_${TIMESTAMP}.json.gz"
+        RT_BACKUP_FILE="${BACKUP_DIR}/reqman_db_runtime_${TIMESTAMP}.json.gz"
+        gzip -t "$RT_BACKUP_FILE" || { rm -f "$RT_BACKUP_FILE"; die "运行时备份压缩校验失败: $RT_BACKUP_FILE"; }
         log "运行时文件已备份: ${BACKUP_DIR}/reqman_db_runtime_${TIMESTAMP}.json.gz"
     fi
     FILE_SIZE=$(du -h "$BACKUP_FILE" | cut -f1)
     log "备份完成: ${BACKUP_FILE} (${FILE_SIZE})"
 
-    # 自动清理过期备份
+    # 备份成功后自动清理满保留期的历史备份
     do_clean "$KEEP_DAYS"
 }
 
@@ -131,24 +134,26 @@ do_list() {
 # ---------- clean ----------
 do_clean() {
     local days="${1:-$KEEP_DAYS}"
+    local find_days=$((days - 1))
+    [ "$find_days" -lt 0 ] && find_days=0
     ensure_dirs
 
     local deleted=0
 
-    # 清理 .gz 备份
+    # 清理 .gz 历史备份；find -mtime +6 按 24 小时取整覆盖满 7 天及以上。
     while IFS= read -r old_file; do
         rm -f "$old_file"
         deleted=$((deleted + 1))
-    done < <(find "$BACKUP_DIR" -name "reqman_db_*.json.gz" -mtime +"$days" -type f 2>/dev/null)
+    done < <(find "$BACKUP_DIR" -name "reqman_db_*.json.gz" -mtime +"$find_days" -type f 2>/dev/null)
 
-    # 同时清理旧格式未压缩备份
+    # 同时清理旧格式未压缩历史备份
     while IFS= read -r old_file; do
         rm -f "$old_file"
         deleted=$((deleted + 1))
-    done < <(find "$BACKUP_DIR" -name "reqman_db_*.json" -mtime +"$days" -type f 2>/dev/null)
+    done < <(find "$BACKUP_DIR" -name "reqman_db_*.json" -mtime +"$find_days" -type f 2>/dev/null)
 
     if [ "$deleted" -gt 0 ]; then
-        log "已清理 ${deleted} 个超过 ${days} 天的备份"
+        log "已清理 ${deleted} 个满 ${days} 天及以上的备份"
     fi
 }
 
@@ -168,7 +173,7 @@ case "$CMD" in
         echo "  backup              备份数据库（gzip 压缩）"
         echo "  restore [文件]      恢复最近/指定备份"
         echo "  list                列出所有备份"
-        echo "  clean [天数]        清理过期备份（默认28天）"
+        echo "  clean [天数]        清理过期备份（默认7天）"
         exit 1
         ;;
 esac

@@ -10,7 +10,9 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from ...models.json_store import WorkPackageReplaceConfirmationRequired
 from ..connectors import amro
+from ..work_package_artifacts import delete_work_package_artifacts
 from ..work_package_matcher import is_cancelled_item
 from .query_runner import _now
 
@@ -98,13 +100,26 @@ def package_items(rows_routine: list[dict], rows_other: list[dict], header_row: 
 
 
 
-def persist_amro_package(store, package_data: dict) -> dict:
+def persist_amro_package(store, package_data: dict, *, confirm_replace: bool = False) -> dict:
     """AMRO 直读入库：只保存原始工卡行，不做匹配、不算派生统计。
 
     匹配与 cancelled_count/routine_count/other_count 等派生字段一律由
     「重新匹配」触发（work_package_matcher.apply_match），导入不超前执行工作。
+    同机号同描述已有旧包时，必须由调用方传入 confirm_replace=True 才整组覆盖。
     """
     all_items = package_data.get("all_items", [])
+    reg = str(package_data.get("reg", "")).strip()
+    description = str(package_data.get("description", "")).strip()
+    matches = store.find_work_package_identity(reg, description) if reg and description else []
+    if matches and not confirm_replace:
+        info = package_data.get("aircraft_info") or {}
+        incoming = {
+            "date": package_data.get("date") or "",
+            "source": "AMRO",
+            "revnr": info.get("package") or "",
+        }
+        raise WorkPackageReplaceConfirmationRequired(reg, description, matches, incoming)
+
     package_data.pop("matched", None)
     package_data.pop("new_cards", None)
     package_data.pop("cancelled", None)
@@ -113,7 +128,13 @@ def persist_amro_package(store, package_data: dict) -> dict:
     package_data.pop("other_count", None)
     package_data["is_matched"] = False
     package_data["generated_at"] = None
-    store.save_work_package(package_data)
+
+    old_package_ids = [str(wp.get("package_id")) for wp in matches if wp.get("package_id")]
+    if matches and confirm_replace:
+        store.replace_work_package_identity(reg, description, package_data)
+        delete_work_package_artifacts(old_package_ids)
+    else:
+        store.save_work_package(package_data)
     return {"package_id": package_data.get("package_id"), "items": len(all_items)}
 
 
@@ -138,7 +159,7 @@ async def fetch_amro_package_items(client, cookies, revnr, *, fetch=None,
 
 
 async def import_amro_package(store, client, cookies, revnr, service=None, *, fetch=None,
-                              header_row: dict | None = None) -> dict:
+                              header_row: dict | None = None, confirm_replace: bool = False) -> dict:
     """拉两份 AMRO 工作包详情 → 入库 → 摘要；匹配延后到预览或重新匹配。
 
     工卡状态 CONDITION 尽力标注：正常工作包不标注状态，缺失按「未撤销」入库；
@@ -155,7 +176,7 @@ async def import_amro_package(store, client, cookies, revnr, service=None, *, fe
         "all_items": out["all_items"],
         "source": "AMRO",
     }
-    return persist_amro_package(store, package_data)
+    return persist_amro_package(store, package_data, confirm_replace=confirm_replace)
 
 
 

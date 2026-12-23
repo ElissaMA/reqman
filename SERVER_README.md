@@ -10,7 +10,7 @@
 - **数据安全**：核心 / 运行时双文件分层（原子写 + fsync + 代际校验）；每日自动备份；AMRO 调用全程审计留痕。
 - **参考手册职责边界**：服务器只存**章节号清单**（`type` + `chapter` + `label`），不安装 playwright、不抓取、不存 PDF；导出由本地 Windows 工具按章节号检索 AirNavX 完成，凭据 `.access_code` 只在本地。服务器不承担抓取负载。
 - **只读合规**：对接川航 AMRO 仅读不写，限速 + JSONL 审计，无绕过开关。工作包导入（AMRO/Excel）只保存原始工卡行，**匹配与派生统计仅在点击「重新匹配」时执行**；预览与下载要求已匹配，未匹配返回 409 提示。导入时即校验并标注每张工卡的 `CONDITION`，详情缺状态则拒绝导入并保留原数据；按详情 `PPCBZSM` 备注含“撤销”及 `CONDITION=D/CX` 识别撤销，`BM_CONDITION` 字典给出 `D/CX=撤销`、`N/XZ=新增`，`REVST/PGZT` 不用于工卡撤销判定。
-- **工作包容量**：按开工日期保留最近 10 个；补传日期过旧的包会**明确报错（409 `PKG_LIMIT_REACHED`）**而非静默丢弃。覆盖键为 `(机号, 描述, 日期)`，同日重传覆盖、不同日期视为另一次定检各自独立。
+- **工作包容量**：最多保留 20 个；超过 20 个时自动删除最老的已有工作包，新导入包保留。同机号+同描述视为同一工作包身份；同日重传或日期调整后的新包均需确认覆盖，覆盖后生成新的本地 `package_id`，AMRO `REVNR` 保持不变。
 
 ```
 用户 → Nginx:80 → Gunicorn:5001 → Flask → data/reqman_db.json
@@ -56,21 +56,19 @@ bash scripts/db.sh backup            # 备份（gzip）
 bash scripts/db.sh restore           # 恢复最近一次
 bash scripts/db.sh restore <文件>     # 恢复指定
 bash scripts/db.sh list              # 列出全部
-bash scripts/db.sh clean 28          # 清理 >28 天（不传参数时默认 28 天）
+bash scripts/db.sh clean 7           # 清理满 7 天及以上备份（不传参数时默认 7 天）
 ```
 
-> **自动备份实况**：`scripts/deploy.sh` 安装的 cron 是
-> `0 2 * * 6 .../scripts/db.sh backup`——**每周六 02:00 备份一次**（非每日）。
-> `db.sh backup` 只做备份、**不自动清理**，需另外跑 `db.sh clean <天数>` 才删除旧备份。
+> **自动备份策略**：`scripts/deploy.sh` 安装的 cron 为
+> `0 0 * * * .../scripts/db.sh backup`——**每日 00:00 备份核心库和运行时库**。
+> `db.sh backup` 成功后会自动执行 `clean 7`，删除满 7 天及以上的历史备份。
+> `scripts/auto_backup.sh` 保留为旧手动/cron 入口的兼容包装，实际转发到 `db.sh backup`。
 >
-> **保留期三处不一致，以此为准**：
-> - cron `db.sh backup`：不清理，备份会一直累积（需手动 `clean`）。
-> - `scripts/auto_backup.sh`：自带 `-mtime +7 -delete`（保留 7 天），但**deploy.sh 未安装它**，需手动加 cron 才会生效。
-> - 应用退出时 `_backup_on_exit`：保留 28 天。
-> - `db.sh clean` 默认 28 天。
+> `reqman_db.json.bak`、`reqman_db_runtime.json.bak` 是原子写盘后的最近可用恢复副本，
+> 用于损坏自愈，不是按时间累积的历史备份，不参与 7 天清理。本地开发数据不配置自动备份。
 >
-> 建议：`crontab -e` 加一条每日清理，避免 `/root/workspace/reqman/data/backups/` 无限增长：
-> `0 3 * * * /root/workspace/reqman/scripts/db.sh clean 28 >> /var/log/reqman/cleanup.log 2>&1`
+> 服务器手动清理：
+> `bash /root/workspace/reqman/scripts/db.sh clean 7`
 
 ## 代码更新与数据同步
 
@@ -189,13 +187,13 @@ tests/                单元 / integration / performance / e2e 四层
 - **启动慢 / 超时**：`ps aux | grep gunicorn` → `systemctl restart reqman`。
 - **库损坏**：`bash scripts/db.sh restore`（存储层对损坏文件 fail-closed，不会静默清空现场）。
 - **上传失败**：查 `config/nginx-reqman.conf` 的 `client_max_body_size`（当前 20M）与磁盘 `df -h`。
-- **工作包提示"数量已达上限"**：工作包按开工日期只保留最近 10 个，补传日期过旧的包会被拒绝（409 `PKG_LIMIT_REACHED`）。先清理 `/upload` 页不再需要的旧工作包，或确认清单日期是否正确。
+- **工作包数量超过 20**：系统会自动清理最老的已有工作包并保留新导入包；旧的 `PKG_LIMIT_REACHED` 拒绝写入逻辑已取消。若列表中未见目标包，先核对开工日期、机号/描述筛选和 AMRO 导入是否成功。
 - **AMRO 请求返回 403（网关拦截）**：AMRO 网关按 User-Agent 拦截非浏览器指纹，代码已统一使用 `ReqMan/3.7.1 (AMRO read-only)`（`connectors/amro.py` 的 `AMRO_USER_AGENT`）。若仍 403，说明该主机网络出口不可达 AMRO，需确认公司网络/VPN；排查 `python scripts/amro_diag.py`（只读，打印 DNS/TLS/带与不带 UA 的探活结果）。服务器与用户本机对该策略的差异只在网络出口，与登录配置无关。
 - **登录配置包版本过旧**：登录脚本 `LOGIN_VERSION`（当前 5）与 `AMRO_LOGIN_VERSION` 不一致时 `check-config` 会拒绝，重新下载配置包即可。
 - **登录脚本报 `All connection attempts failed`**：脚本上传凭证时连不上 ReqMan 服务器（httpx 异步客户端连 `127.0.0.1:5001` 的典型报错），即上传地址被回退成本机地址。常见原因：① 换服务器或重新下载配置包后**没重跑 `register_protocol.bat`**，`ReqManLogin://` 仍指向旧配置包目录；② 双击 `start_login.bat` 时配置包内 `UPLOAD_URL` 未注入正确地址。处理：从当前 ReqMan 页面重下配置包 → 解压 → **运行 `register_protocol.bat`（会覆盖旧指向）** → 再点「登录 AMRO」。脚本窗口会打印 `[目标服务器] <地址>` 与 `[上传凭证] <URL>`，据此确认。
 - **登录脚本报"主机不在允许列表内"**：`--server` 传入的地址未通过白名单校验（防凭证外带）。从当前 ReqMan 页面重新下载配置包即可（打包时会注入正确地址与允许主机）。
 - **一键协议指向旧目录**：注册表 `HKCU\Software\Classes\ReqManLogin\shell\open\command` 记录某个 `start_login.bat` 的绝对路径；每换一次配置包目录都需重跑 `register_protocol.bat`。
-- **磁盘不足**：`bash scripts/db.sh clean 14`。
+- **磁盘不足**：`bash scripts/db.sh clean 7`。
 
 ## 验证清单
 
@@ -204,8 +202,8 @@ tests/                单元 / integration / performance / e2e 四层
 - [ ] 重启后数据不丢失
 - [ ] 「作废工卡」页可见历史作废记录（升级 V3.7 后验证迁移生效）
 - [ ] `bash scripts/db.sh backup` 成功
-- [ ] `crontab -l | grep "db.sh backup"` 自动备份已配置（应为每周六 02:00）
-- [ ] `crontab -l | grep "db.sh clean"` 备份清理任务已配置（建议每日，防磁盘占满）
+- [ ] `crontab -l | grep "db.sh backup"` 自动备份已配置（应为每日 00:00）
+- [ ] 备份保留 7 天：`db.sh backup` 自动清理，或手动执行 `bash scripts/db.sh clean 7`
 - [ ] 页面「下载登录配置包」可正常下载，且包内 `SERVER_URL` 为 `http://8.137.15.167`
 - [ ] `python scripts/amro_diag.py` 带 ReqMan UA 的接口探活返回 200
 - [ ] **gzip 生效**（V3.8.1+）：`curl -sI -H 'Accept-Encoding: gzip' http://localhost/card/list | grep -i content-encoding` 输出 `gzip`；`/card/list` 传输体积约 110KB（未压缩约 1578KB）

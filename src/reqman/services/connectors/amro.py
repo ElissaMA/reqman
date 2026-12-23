@@ -157,8 +157,29 @@ async def _throttle() -> None:
         await asyncio.sleep(wait)
 
 
+AMRO_AUDIT_MAX_BYTES = 10 * 1024 * 1024
+AMRO_AUDIT_KEEP_FILES = 5
+
+
 def _audit_path() -> Path:
     return Path(AMRO_AUDIT_FILE)
+
+
+def _rotate_audit_if_needed(path: Path) -> None:
+    """按大小轮转 AMRO JSONL 审计，保留有限份数，避免单文件无限增长。"""
+    try:
+        if not path.exists() or path.stat().st_size < AMRO_AUDIT_MAX_BYTES:
+            return
+        oldest = path.with_name(path.name + f".{AMRO_AUDIT_KEEP_FILES}")
+        oldest.unlink(missing_ok=True)
+        for idx in range(AMRO_AUDIT_KEEP_FILES - 1, 0, -1):
+            src = path.with_name(path.name + f".{idx}")
+            dst = path.with_name(path.name + f".{idx + 1}")
+            if src.exists():
+                src.replace(dst)
+        path.replace(path.with_name(path.name + ".1"))
+    except OSError:
+        logger.warning("AMRO 审计日志轮转失败: %s", path)
 
 
 def _audit(plugin: str, url: str, form: dict, code, seconds: float) -> None:
@@ -174,6 +195,7 @@ def _audit(plugin: str, url: str, form: dict, code, seconds: float) -> None:
     path = _audit_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        _rotate_audit_if_needed(path)
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:

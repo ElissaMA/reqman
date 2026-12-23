@@ -147,11 +147,12 @@ systemctl reload nginx
 log "  服务已启动: systemctl status ${SERVICE_NAME}"
 
 # ---------- 10. 配置备份 cron ----------
-log "[10/10] 配置定时备份（每周六凌晨2点）..."
-CRON_LINE="0 2 * * 6 ${DEPLOY_DIR}/scripts/db.sh backup >> /var/log/reqman/backup.log 2>&1"
+log "[10/10] 配置定时备份（每日凌晨00:00，历史备份保留7天）..."
+CRON_LINE="0 0 * * * ${DEPLOY_DIR}/scripts/db.sh backup >> /var/log/reqman/backup.log 2>&1"
 mkdir -p /var/log/reqman
-(crontab -l 2>/dev/null | grep -v "db.sh backup"; echo "$CRON_LINE") | crontab -
-log "  cron 已配置: 0 2 * * 6"
+(crontab -l 2>/dev/null | grep -v -E "db\.sh (backup|clean)|auto_backup\.sh"; echo "$CRON_LINE") | crontab -
+bash "${DEPLOY_DIR}/scripts/db.sh" clean 7 || true
+log "  cron 已配置: 0 0 * * *；历史备份保留 7 天"
 
 log ""
 log "=========================================="

@@ -5,11 +5,11 @@
 - 端口被占用时尝试备用端口
 - 服务就绪后自动打开浏览器
 
-端口/备份等启动助手在 reqman.utils.startup（无应用副作用，可被测试安全导入）；
-本模块保留生产启动副作用（create_app 实例化 + atexit 退出备份），测试勿导入。
+端口等启动助手在 reqman.utils.startup（无应用副作用，可被测试安全导入）；
+本模块保留本地直接启动副作用（create_app 实例化、端口探测和浏览器打开），测试勿导入。
+本地开发数据不做退出自动备份；服务器历史备份由 scripts/db.sh 与系统 cron 统一管理。
 """
 
-import atexit
 import os
 import sys
 import threading
@@ -39,11 +39,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from reqman import create_app
 from reqman.config import VERSION
-from reqman.utils.startup import _backup_on_exit, free_port, wait_and_open
+from reqman.utils.startup import free_port, wait_and_open
 
 app = create_app()
-
-atexit.register(_backup_on_exit)
 
 if __name__ == "__main__":
     port = 5001

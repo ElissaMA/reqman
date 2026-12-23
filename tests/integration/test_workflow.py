@@ -137,7 +137,10 @@ class TestUploadWorkPackage:
             {"task_code": "ENG-001", "task_name": "发动机检查",
              "category": "发动机", "task_type": "A"},
         ])
-        data = {"routine_file": (io.BytesIO(routine_data), "routine.xlsx")}
+        data = {
+            "routine_file": (io.BytesIO(routine_data), "routine.xlsx"),
+            "confirm_replace": "1",
+        }
         resp = client.post(self.UPLOAD_URL, data=data,
                            headers={"X-Requested-With": "XMLHttpRequest"})
         assert resp.status_code == 200
@@ -159,7 +162,10 @@ class TestMatchAndGenerate:
             {"task_code": "ENG-001", "task_name": "发动机检查",
              "category": "发动机", "task_type": "A"},
         ])
-        data = {"routine_file": (io.BytesIO(excel_data), "routine.xlsx")}
+        data = {
+            "routine_file": (io.BytesIO(excel_data), "routine.xlsx"),
+            "confirm_replace": "1",
+        }
         prefilled_client.post("/upload", data=data)
         all_pkgs = store.get_work_packages()
         pkg = all_pkgs[0] if all_pkgs else None
@@ -209,6 +215,7 @@ class TestMatchAndGenerate:
         ])
         prefilled_client.post("/upload", data={
             "routine_file": (io.BytesIO(excel_data), "routine.xlsx"),
+            "confirm_replace": "1",
         })
         pkgs = store.get_work_packages()
         if not pkgs:
@@ -240,6 +247,7 @@ class TestMatchAndGenerate:
         ])
         prefilled_client.post("/upload", data={
             "routine_file": (io.BytesIO(excel_data), "routine.xlsx"),
+            "confirm_replace": "1",
         })
         pkgs = store.get_work_packages()
         if not pkgs:

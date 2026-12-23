@@ -12,10 +12,11 @@ import httpx
 from flask import Blueprint, current_app, flash, redirect, render_template, request
 
 from ..config import CATEGORIES, OUTPUT_DIR
-from ..models.json_store import WorkPackageLimitError
+from ..models.json_store import WorkPackageLimitError, WorkPackageReplaceConfirmationRequired
 from ..services import amro_sync
 from ..services.connectors import amro
 from ..services.connectors.amro import AmroSessionExpired
+from ..services.work_package_artifacts import delete_work_package_artifacts, delete_work_package_tree
 from ..services.work_package_matcher import apply_match, is_cancelled_item
 from ..services.worklist_parser import WorklistError, merge_aircraft_info, parse_worklist
 from ..utils.dates import fmt_date10
@@ -34,14 +35,45 @@ packages_bp = Blueprint("packages", __name__)
 
 
 def _parse_wp_date(date_str):
-    """解析 'YYYY.MM.DD' 格式日期，失败返回 None"""
+    """解析 'YYYY.MM.DD' / 'YYYY-MM-DD' 格式日期，失败返回 None"""
     try:
-        parts = date_str.split(".")
+        parts = str(date_str or "").strip().replace("-", ".").split(".")
         if len(parts) != 3:
             return None
         return date(int(parts[0]), int(parts[1]), int(parts[2]))
     except (ValueError, TypeError):
         return None
+
+
+def _work_package_summary(wp: dict) -> dict:
+    info = wp.get("aircraft_info") or {}
+    return {
+        "package_id": wp.get("package_id"),
+        "date": wp.get("date") or info.get("date") or "",
+        "generated_at": wp.get("generated_at"),
+        "source": wp.get("source") or ("AMRO" if info.get("package") else "UPLOAD"),
+        "revnr": info.get("package") or "",
+    }
+
+
+def _replace_confirmation_response(exc: WorkPackageReplaceConfirmationRequired):
+    existing = [_work_package_summary(wp) for wp in exc.matches]
+    existing.sort(key=lambda item: _parse_wp_date(item.get("date")) or date.min, reverse=True)
+    incoming = _work_package_summary(exc.incoming) if isinstance(exc.incoming, dict) else {
+        "date": str(exc.incoming or ""), "source": "UPLOAD", "revnr": ""
+    }
+    latest_date = existing[0].get("date") if existing else None
+    incoming_dt = _parse_wp_date(incoming.get("date"))
+    latest_dt = _parse_wp_date(latest_date)
+    data = {
+        "confirmation_required": True,
+        "identity": {"reg": exc.reg, "description": exc.description},
+        "existing": existing,
+        "incoming": incoming,
+        "latest_existing_date": latest_date,
+        "incoming_is_newer": bool(incoming_dt and latest_dt and incoming_dt >= latest_dt),
+    }
+    return api_error(str(exc), "CONFIRM_REPLACE_REQUIRED", 409, data=data)
 
 
 def _classify_package(wp):
@@ -92,7 +124,12 @@ def upload():
     for wp in work_packages:
         wp_date = _parse_wp_date(wp.get("date", ""))
         if wp_date and (today - wp_date).days > 2:
-            store.delete_work_package(wp["package_id"])
+            deleted = delete_work_package_tree(
+                store, wp["package_id"], reason="expired", output_dir=OUTPUT_DIR)
+            if deleted:
+                logger.info("自动清理过期工作包: %s", {
+                    k: deleted.get(k) for k in ("package_id", "reg", "description", "date", "reason")
+                })
             continue
         wp["status"] = _classify_package(wp)
         wp["cancelled_count"] = sum(
@@ -130,6 +167,7 @@ def _version_log_rows(store, limit: int = 50) -> list[dict]:
 def _handle_upload_post():
     """处理上传 POST 请求逻辑"""
     store = current_app.extensions['store']
+    confirm_replace = request.form.get("confirm_replace") == "1"
     routine_file = request.files.get("routine_file")
     other_file = request.files.get("other_file")
 
@@ -176,7 +214,9 @@ def _handle_upload_post():
         "all_items": all_items,
     }
     try:
-        package_data = _persist_package(store, package_data)
+        package_data = _persist_package(store, package_data, confirm_replace=confirm_replace)
+    except WorkPackageReplaceConfirmationRequired as e:
+        return _replace_confirmation_response(e)
     except WorkPackageLimitError as e:
         # 工作包数量上限：拒绝而非静默丢弃（否则前端报成功、预览 404）
         raise ValidationError(str(e), "PKG_LIMIT_REACHED") from e
@@ -191,8 +231,23 @@ def _handle_upload_post():
     return redirect("/upload")
 
 
-def _persist_package(store, package_data: dict) -> dict:
-    """工作包入库：只保存原始清单行，匹配与派生统计延后到「重新匹配」。"""
+def _persist_package(store, package_data: dict, *, confirm_replace: bool = False) -> dict:
+    """工作包入库：只保存原始清单行，匹配与派生统计延后到「重新匹配」。
+
+    同机号同描述已有旧包时，必须 confirm_replace=True 才整组覆盖。
+    """
+    reg = str(package_data.get("reg", "")).strip()
+    description = str(package_data.get("description", "")).strip()
+    matches = store.find_work_package_identity(reg, description) if reg and description else []
+    if matches and not confirm_replace:
+        info = package_data.get("aircraft_info") or {}
+        incoming = {
+            "date": package_data.get("date") or info.get("date") or "",
+            "source": "UPLOAD",
+            "revnr": info.get("package") or "",
+        }
+        raise WorkPackageReplaceConfirmationRequired(reg, description, matches, incoming)
+
     package_data.pop("matched", None)
     package_data.pop("new_cards", None)
     package_data.pop("cancelled", None)
@@ -201,7 +256,13 @@ def _persist_package(store, package_data: dict) -> dict:
     package_data.pop("other_count", None)
     package_data["is_matched"] = False
     package_data["generated_at"] = None
-    store.save_work_package(package_data)
+
+    old_package_ids = [str(wp.get("package_id")) for wp in matches if wp.get("package_id")]
+    if matches and confirm_replace:
+        store.replace_work_package_identity(reg, description, package_data)
+        delete_work_package_artifacts(old_package_ids)
+    else:
+        store.save_work_package(package_data)
     return package_data
 
 
@@ -283,6 +344,7 @@ def amro_package_fetch():
     revnr = (request.form.get("revnr") or "").strip()
     if not revnr:
         raise ValidationError("缺少包号 revnr", "NO_REVNR")
+    confirm_replace = request.form.get("confirm_replace") == "1"
     header_row = None
     raw_header = request.form.get("header", "")
     if raw_header:
@@ -298,13 +360,16 @@ def amro_package_fetch():
     async def _inner():
         async with amro.amro_client() as client:
             return await amro_sync.import_amro_package(store, client, cookies, revnr, service,
-                                                       header_row=header_row)
+                                                       header_row=header_row,
+                                                       confirm_replace=confirm_replace)
 
     try:
         with amro_sync.query_slot("查询工作包"):
             summary = asyncio.run(_inner())
     except amro_sync.QueryBusyError:
         return _amro_err("busy")
+    except WorkPackageReplaceConfirmationRequired as e:
+        return _replace_confirmation_response(e)
     except WorkPackageLimitError as e:
         return api_error(str(e), "PKG_LIMIT_REACHED", 409)
     except ValueError as e:

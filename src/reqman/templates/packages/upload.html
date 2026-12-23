@@ -11,6 +11,47 @@
     <div class="page-actions"><span class="page-count">工作流入口</span></div>
 </header>
 
+{% if work_packages %}
+<div class="card">
+    <div class="card-header"><div><h2>已导入工作包</h2><p class="section-description">点击工作包行进入需求单预览；状态标记表示匹配数据完整度。</p></div><span class="page-count">共 {{ work_packages|length }} 条</span></div>
+    <div class="card-body p-0">
+        {% if amro_last_pkg_ver and amro_last_pkg_ver.data and amro_last_pkg_ver.data.error %}
+        <div class="alert alert-danger m-3 mb-0 py-2 px-3 small">上次检查工卡版本失败（{{ amro_last_pkg_ver.finished_at }}）：{{ amro_last_pkg_ver.data.error }}</div>
+        {% elif amro_last_pkg_ver %}<div class="alert alert-success m-3 mb-0 py-2 px-3 small">上次检查（{{ amro_last_pkg_ver.finished_at }}）：{{ amro_last_pkg_ver.summary }}{% if amro_last_pkg_ver.download_url %}<a class="btn-download ms-2" href="{{ amro_last_pkg_ver.download_url }}" data-download title="⬇下载逐包改版清单">下载逐包改版清单</a>{% endif %}</div>{% endif %}
+        {% if pending_cancelled %}
+        <div class="alert alert-warning m-3 mb-0 py-2 px-3 small d-flex align-items-center justify-content-between flex-wrap gap-2">
+            <span>检测到 {{ pending_cancelled|length }} 张工卡在 AMRO 已查无，待人工确认作废（确认后移入作废工卡页，可恢复）。</span>
+            <button type="button" class="btn btn-outline-danger btn-sm py-0" data-pending="{{ pending_cancelled|tojson|forceescape }}" data-source="package_version" onclick="confirmCancelledFromBtn(this)">确认作废</button>
+        </div>
+        {% endif %}
+        <div class="q-card" id="qCardPkgVerCheck" style="display:none"></div>
+        <div class="filter-toolbar" data-filter-toolbar="wpTable">
+            <div class="filter-field"><label for="wpReg">搜索机号</label><input class="form-control form-control-sm" id="wpReg" data-table="wpTable" data-col="0" placeholder="输入机号..." onkeyup="AppFilter.filter('wpReg')"></div>
+            <div class="filter-field filter-narrow"><label for="wpDate">开工日期</label><select class="form-select form-select-sm" id="wpDate" data-table="wpTable" data-date-col="5" onchange="AppFilter.filter('wpDate')"><option value="">全部时间</option><option value="1">近一个月</option><option value="3">近3个月</option><option value="12">近一年</option></select></div>
+            <div class="filter-actions"><button type="button" class="btn btn-outline-secondary btn-sm" onclick="AppFilter.clear('wpTable')">清空筛选</button></div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover mb-0" id="wpTable">
+                <thead><tr><th>机号</th><th>描述</th><th>机型</th><th>发动机</th><th>已分配分队</th><th>开工日期</th><th>工卡数</th><th>撤销工卡</th><th>准备日期</th><th class="text-center">操作</th></tr></thead>
+                <tbody>
+                {% for wp in work_packages %}
+                <tr onclick="window.open('/generate?package_id={{ wp.package_id }}', '_blank')" style="cursor:pointer" class="{% if wp.status == 'warning' %}wp-warning{% elif wp.status == 'danger' %}wp-danger{% endif %}">
+                    <td class="wp-key-reg"><strong>{{ wp.aircraft_info.reg if wp.aircraft_info else wp.reg }}</strong></td><td class="wp-key-desc"><strong>{{ (wp.aircraft_info.description if wp.aircraft_info else wp.description) or '' }}</strong></td><td>{{ (wp.aircraft_info.type if wp.aircraft_info else '') or '' }}</td><td>{{ (wp.aircraft_info.engine if wp.aircraft_info else '') or '' }}</td><td>{{ (wp.aircraft_info.squadron if wp.aircraft_info else '') or '' }}</td><td class="wp-key-date"><strong>{{ wp.date }}</strong></td><td>{% if wp.is_matched %}{{ wp.routine_count }}+{{ wp.other_count }}{% else %}—{% endif %}</td><td>{% if wp.is_matched and wp.cancelled_count %}<span class="badge bg-warning text-dark">撤销 {{ wp.cancelled_count }} 张</span>{% else %}—{% endif %}</td><td class="wp-prep-date text-muted">{{ wp.generated_at or '—' }}</td>
+                    <td onclick="event.stopPropagation()"><div class="table-action"><form method="POST" action="/packages/{{ wp.package_id }}/rematch"><button type="submit" class="btn btn-outline-primary btn-sm" onclick="return rematchPack(event, '{{ wp.package_id }}')">重新匹配</button></form><button type="button" class="btn-amro btn-sm" data-package-id="{{ wp.package_id }}" onclick="pkgVersionCheck('{{ wp.package_id }}', this)">检查版本</button></div></td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="state-panel state-info mb-3"><span class="state-mark" aria-hidden="true">i</span><div><h3>暂无已导入工作包</h3><p>可以从 AMRO 查询后导入，也可以上传本地工作清单。</p></div></div>
+{% endif %}
+
+<div class="wp-section-gap" aria-hidden="true"></div>
+
+
 <div class="card">
     <div class="card-header">
         <div><h2>从 AMRO 查询工作包</h2><p class="section-description">获取任务接收清单后可直接导入本地工作包。</p></div>
@@ -51,44 +92,6 @@
         </form>
     </div>
 </div>
-
-{% if work_packages %}
-<div class="card">
-    <div class="card-header"><div><h2>已导入工作包</h2><p class="section-description">点击工作包行进入需求单预览；状态标记表示匹配数据完整度。</p></div><span class="page-count">共 {{ work_packages|length }} 条</span></div>
-    <div class="card-body p-0">
-        {% if amro_last_pkg_ver and amro_last_pkg_ver.data and amro_last_pkg_ver.data.error %}
-        <div class="alert alert-danger m-3 mb-0 py-2 px-3 small">上次检查工卡版本失败（{{ amro_last_pkg_ver.finished_at }}）：{{ amro_last_pkg_ver.data.error }}</div>
-        {% elif amro_last_pkg_ver %}<div class="alert alert-success m-3 mb-0 py-2 px-3 small">上次检查（{{ amro_last_pkg_ver.finished_at }}）：{{ amro_last_pkg_ver.summary }}{% if amro_last_pkg_ver.download_url %}<a class="btn-download ms-2" href="{{ amro_last_pkg_ver.download_url }}" data-download title="⬇下载逐包改版清单">下载逐包改版清单</a>{% endif %}</div>{% endif %}
-        {% if pending_cancelled %}
-        <div class="alert alert-warning m-3 mb-0 py-2 px-3 small d-flex align-items-center justify-content-between flex-wrap gap-2">
-            <span>检测到 {{ pending_cancelled|length }} 张工卡在 AMRO 已查无，待人工确认作废（确认后移入作废工卡页，可恢复）。</span>
-            <button type="button" class="btn btn-outline-danger btn-sm py-0" data-pending="{{ pending_cancelled|tojson|forceescape }}" data-source="package_version" onclick="confirmCancelledFromBtn(this)">确认作废</button>
-        </div>
-        {% endif %}
-        <div class="q-card" id="qCardPkgVerCheck" style="display:none"></div>
-        <div class="filter-toolbar" data-filter-toolbar="wpTable">
-            <div class="filter-field"><label for="wpReg">搜索机号</label><input class="form-control form-control-sm" id="wpReg" data-table="wpTable" data-col="0" placeholder="输入机号..." onkeyup="AppFilter.filter('wpReg')"></div>
-            <div class="filter-field filter-narrow"><label for="wpDate">开工日期</label><select class="form-select form-select-sm" id="wpDate" data-table="wpTable" data-date-col="5" onchange="AppFilter.filter('wpDate')"><option value="">全部时间</option><option value="1">近一个月</option><option value="3">近3个月</option><option value="12">近一年</option></select></div>
-            <div class="filter-actions"><button type="button" class="btn btn-outline-secondary btn-sm" onclick="AppFilter.clear('wpTable')">清空筛选</button></div>
-        </div>
-        <div class="table-responsive">
-            <table class="table table-hover mb-0" id="wpTable">
-                <thead><tr><th>机号</th><th>描述</th><th>机型</th><th>发动机</th><th>已分配分队</th><th>开工日期</th><th>工卡数</th><th>撤销工卡</th><th>生成日期</th><th class="text-center">操作</th></tr></thead>
-                <tbody>
-                {% for wp in work_packages %}
-                <tr onclick="window.open('/generate?package_id={{ wp.package_id }}', '_blank')" style="cursor:pointer" class="{% if wp.status == 'warning' %}wp-warning{% elif wp.status == 'danger' %}wp-danger{% endif %}">
-                    <td><strong>{{ wp.aircraft_info.reg if wp.aircraft_info else wp.reg }}</strong></td><td>{{ (wp.aircraft_info.description if wp.aircraft_info else wp.description) or '' }}</td><td>{{ (wp.aircraft_info.type if wp.aircraft_info else '') or '' }}</td><td>{{ (wp.aircraft_info.engine if wp.aircraft_info else '') or '' }}</td><td>{{ (wp.aircraft_info.squadron if wp.aircraft_info else '') or '' }}</td><td>{{ wp.date }}</td><td>{% if wp.is_matched %}{{ wp.routine_count }}+{{ wp.other_count }}{% else %}—{% endif %}</td><td>{% if wp.is_matched and wp.cancelled_count %}<span class="badge bg-warning text-dark">撤销 {{ wp.cancelled_count }} 张</span>{% else %}—{% endif %}</td><td>{{ wp.generated_at or '—' }}</td>
-                    <td onclick="event.stopPropagation()"><div class="table-action"><form method="POST" action="/packages/{{ wp.package_id }}/rematch"><button type="submit" class="btn btn-outline-primary btn-sm" onclick="return rematchPack(event, '{{ wp.package_id }}')">重新匹配</button></form><button type="button" class="btn-amro btn-sm" data-package-id="{{ wp.package_id }}" onclick="pkgVersionCheck('{{ wp.package_id }}', this)">检查版本</button></div></td>
-                </tr>
-                {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-</div>
-{% else %}
-<div class="state-panel state-info mb-3"><span class="state-mark" aria-hidden="true">i</span><div><h3>暂无已导入工作包</h3><p>可以从 AMRO 查询后导入，也可以上传本地工作清单。</p></div></div>
-{% endif %}
 
 {% endblock %}
 
@@ -151,6 +154,42 @@ function setupDragDrop(zoneId, inputId) {
 document.addEventListener('DOMContentLoaded', function() {
     setupDragDrop('zoneRoutine', 'routineFile');
     setupDragDrop('zoneOther', 'otherFile');
+
+    var uploadForm = document.getElementById('uploadForm');
+    if (uploadForm) {
+        uploadForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            window.apiSubmit(uploadForm, '/upload', {
+                onSuccess: function(result) {
+                    window.safeToast(result.message || '工作包上传成功', 'success');
+                    setTimeout(function() { window.location.reload(); }, 700);
+                },
+                onError: function(result) {
+                    if (result && result.field) return;
+                    if (result && result.error_code === 'CONFIRM_REPLACE_REQUIRED') {
+                        window.confirmModal({
+                            title: '确认更新覆盖旧工作包',
+                            body: replaceConfirmMessage(result.data),
+                            okText: '确认更新覆盖'
+                        }).then(function(ok) {
+                            if (!ok) return;
+                            var hidden = uploadForm.querySelector('input[name="confirm_replace"]');
+                            if (!hidden) {
+                                hidden = document.createElement('input');
+                                hidden.type = 'hidden';
+                                hidden.name = 'confirm_replace';
+                                uploadForm.appendChild(hidden);
+                            }
+                            hidden.value = '1';
+                            uploadForm.requestSubmit();
+                        });
+                        return;
+                    }
+                    window.safeToast((result && result.message) || '上传失败', 'error');
+                }
+            });
+        });
+    }
 });
 
 // ===== Card 0：AMRO 拉取工作包（v3.5.0） =====
@@ -197,22 +236,58 @@ function refreshAmroPacks() {
         }).catch(function() { card.fail('查询工作包失败'); });
 }
 
-function importPack(btn, idx) {
+function replaceConfirmMessage(data) {
+    data = data || {};
+    var oldDates = (data.existing || []).map(function(w) { return w.date || ''; }).filter(Boolean).join('、') || '已有日期';
+    var newDate = (data.incoming && data.incoming.date) || '';
+    var msg = '发现同机号同描述的已有工作包（旧开工日期：' + oldDates + '）。本次开工日期：' + newDate +
+        '。确认更新并删除旧包？旧包清单、匹配结果、版本检查报告和包状态产物将被永久删除；覆盖后需要重新匹配。';
+    if (data.incoming_is_newer === false) {
+        msg = '注意：本次日期早于已有最新日期，请确认这是修正或重传包。' + msg;
+    }
+    return msg;
+}
+
+function confirmReplaceThen(btn, idx, retry) {
+    return function(x) {
+        var d = x.d || {};
+        if (x.status === 409 && d.error_code === 'CONFIRM_REPLACE_REQUIRED') {
+            btn.disabled = false;
+            btn.textContent = '导入';
+            window.confirmModal({
+                title: '确认更新覆盖旧工作包',
+                body: replaceConfirmMessage(d.data),
+                okText: '确认更新覆盖'
+            }).then(function(ok) {
+                if (ok) retry(true);
+            });
+            return true;
+        }
+        return false;
+    };
+}
+
+function importPack(btn, idx, confirmed) {
     if (!amroRequireLogin()) return;
     var row = (window._amroPacks || [])[idx];
     var revnr = row ? (row.REVNR || '') : '';
     if (!revnr) { window.safeToast('缺少包号，请重新查询', 'error'); return; }
-    btn.disabled = true; btn.textContent = '导入中…';
+    btn.disabled = true; btn.textContent = confirmed ? '覆盖中…' : '导入中…';
     var fd = new FormData();
     fd.append('revnr', revnr);
     fd.append('header', JSON.stringify(row));
+    if (confirmed) fd.append('confirm_replace', '1');
+    var retry = function(isConfirmed) { importPack(btn, idx, isConfirmed); };
     fetch('/packages/amro-fetch', { method: 'POST', body: fd,
         headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-        .then(function(r) { return r.json(); }).then(function(d) {
+        .then(function(r) { return r.json().then(function(d) { return { status: r.status, d: d }; }); })
+        .then(function(x) {
+            var d = x.d || {};
+            if (confirmReplaceThen(btn, idx, retry)(x)) return;
             if (d.success) {
                 window.safeToast(d.message, 'success', 6000);
                 btn.textContent = '✅ 已导入';
-                setTimeout(function () { window.location.reload(); }, 800);   // 刷新下方工作包清单（对齐 rematch 模式）
+                setTimeout(function () { window.location.reload(); }, 800);
             } else {
                 window.safeToast(d.message || '导入失败', 'error', 6000);
                 btn.disabled = false; btn.textContent = '导入';

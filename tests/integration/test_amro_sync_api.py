@@ -160,9 +160,24 @@ class TestAmroPackageApi:
         assert codes["EOJC-A320-31-2026-007-A"]["source"] == "其他"
         # 导入即标注工卡状态
         assert all("condition" in i for i in pkg["all_items"])
-        # 同 reg+description 重复导入覆盖（沿用现有幂等语义）
+        # 同 reg+description 重复导入必须先确认覆盖，不能静默替换。
         resp2 = client.post("/packages/amro-fetch", data=form, headers=ajax_headers)
-        assert resp2.get_json()["data"]["package_id"] == summary["package_id"]
+        assert resp2.status_code == 409
+        body2 = resp2.get_json()
+        assert body2["error_code"] == "CONFIRM_REPLACE_REQUIRED"
+        assert body2["data"]["identity"]["reg"] == "B-1662"
+        assert body2["data"]["existing"][0]["date"] == "2026.09.01"
+
+        confirm_form = dict(form, confirm_replace="1")
+        resp3 = client.post("/packages/amro-fetch", data=confirm_form, headers=ajax_headers)
+        assert resp3.status_code == 200
+        new_package_id = resp3.get_json()["data"]["package_id"]
+        assert new_package_id
+        assert new_package_id != summary["package_id"]
+        store = app.extensions["store"]
+        assert store.get_work_package(summary["package_id"]) is None
+        assert store.get_work_package(new_package_id) is not None
+        assert len(store.get_work_packages()) == 1
 
     def test_fetch_allows_missing_condition(self, client, app, ajax_headers, monkeypatch):
         """工卡未标注 CONDITION 也能正常导入（缺状态按未撤销处理）。"""

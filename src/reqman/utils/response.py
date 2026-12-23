@@ -14,7 +14,7 @@ def api_success(data=None, message="操作成功"):
     return jsonify(resp)
 
 
-def api_error(message="操作失败", error_code="UNKNOWN_ERROR", status_code=400, field=None):
+def api_error(message="操作失败", error_code="UNKNOWN_ERROR", status_code=400, field=None, data=None):
     """返回统一错误响应
 
     Args:
@@ -22,10 +22,13 @@ def api_error(message="操作失败", error_code="UNKNOWN_ERROR", status_code=40
         error_code: 机器可读的错误代码（用于前端判断错误类型）
         status_code: HTTP 状态码（默认 400）
         field: 出错的表单字段名（name），供前端高亮/聚焦，可选
+        data: 附加机器可读数据，例如覆盖确认所需的旧包/新包摘要
     """
     resp = {"success": False, "message": message, "error_code": error_code}
     if field is not None:
         resp["field"] = field
+    if data is not None:
+        resp["data"] = data
     return jsonify(resp), status_code
 
 

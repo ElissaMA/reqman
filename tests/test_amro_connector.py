@@ -185,6 +185,21 @@ class TestQueryPlugin:
         line = json.loads(audit.read_text(encoding="utf-8").splitlines()[-1])
         assert line["plugin"] == "DA_ACREG_LIST" and line["code"] == 200
 
+    def test_audit_does_not_record_cookies(self, tmp_path, monkeypatch):
+        client, _ = _make_client({"code": 200, "data": []})
+        audit = tmp_path / "audit.jsonl"
+        monkeypatch.setattr(amro, "_audit_path", lambda: audit)
+        monkeypatch.setattr(amro.time, "monotonic", lambda: 1e9)
+        monkeypatch.setattr(amro.time, "sleep", lambda s: None)
+
+        secret = "JSESSIONID-SECRET-VALUE"
+        _run(amro.query_plugin(
+            client, {"JSESSIONID": secret}, "DA_ACREG_LIST", {"page": "1"}))
+
+        text = audit.read_text(encoding="utf-8")
+        assert secret not in text
+        assert "JSESSIONID" not in text
+
     def test_fetch_all_pages_zero_total_with_rows(self, tmp_path, monkeypatch):
         """BM_TSK_LIST 语义：total 恒 0 但有行 → 按空页终止不空转"""
         pages = {1: [{"i": i} for i in range(10)], 2: [{"i": 10}], 3: []}

@@ -121,8 +121,9 @@ def wait_and_open(port):
 
 
 def _backup_on_exit(project_root: Path | None = None):
-    """应用关闭时自动备份数据库（核心+运行时文件，路径基于项目根，不依赖启动 CWD）。
+    """兼容保留的手动/退出备份助手；当前 app.py 不再自动注册它。
 
+    服务器历史备份统一由 scripts/db.sh 与每日 cron 负责；本地开发数据不做自动备份。
     project_root 供测试注入；缺省按模块位置推导项目根。
     """
     try:
