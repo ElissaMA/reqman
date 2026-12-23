@@ -24,9 +24,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "src" / "reqman" / "config.py"
 CHANGELOG = ROOT / "CHANGELOG.md"
+PYPROJECT = ROOT / "pyproject.toml"
+AMRO_LOGIN = ROOT / "scripts" / "amro_login.py"
+AMRO_DIAG = ROOT / "scripts" / "amro_diag.py"
 
 _VERSION_RE = re.compile(r'^VERSION:\s*str\s*=\s*"([\d.]+)"', re.MULTILINE)
 _CHANGELOG_RE = re.compile(r"^##\s*\[([\d.]+)\]", re.MULTILINE)
+_PYPROJECT_VERSION_RE = re.compile(r'^version\s*=\s*"([\d.]+)"', re.MULTILINE)
+_AMRO_UA_RE = re.compile(r'(AMRO_USER_AGENT\s*=\s*"ReqMan/)[^"\s]+(\s*\(AMRO read-only\)")')
 
 
 def read_version() -> str:
@@ -45,6 +50,23 @@ def write_version(version: str) -> None:
     if count != 1:
         raise SystemExit(f"VERSION 定义不唯一（{count} 处），拒绝写入")
     CONFIG.write_text(new_text, encoding="utf-8")
+
+
+def sync_version_files(version: str) -> None:
+    """同步打包元数据与独立 AMRO 脚本中的 UA 版本，避免发布标识漂移。"""
+    py_text = PYPROJECT.read_text(encoding="utf-8")
+    py_text, count = _PYPROJECT_VERSION_RE.subn(f'version = "{version}"', py_text, count=1)
+    if count != 1:
+        raise SystemExit(f"{PYPROJECT} project.version 不唯一（{count} 处），拒绝写入")
+    PYPROJECT.write_text(py_text, encoding="utf-8")
+
+    for path in (AMRO_LOGIN, AMRO_DIAG):
+        text = path.read_text(encoding="utf-8")
+        text, count = _AMRO_UA_RE.subn(
+            lambda m: f'{m.group(1)}{version}{m.group(2)}', text, count=1)
+        if count != 1:
+            raise SystemExit(f"{path} AMRO_USER_AGENT 不唯一（{count} 处），拒绝写入")
+        path.write_text(text, encoding="utf-8")
 
 
 def changelog_latest() -> str | None:
@@ -92,6 +114,7 @@ def main() -> int:
         old = read_version()
         new = bump_patch(old)
         write_version(new)
+        sync_version_files(new)
         print(f"✓ 版本已更新：{old} → {new}")
         print("  提醒：请在 CHANGELOG.md 顶部新增该版本段落，再运行本脚本校验")
         return 0
@@ -102,6 +125,7 @@ def main() -> int:
             parser.error(f"版本号格式应为 X.Y.Z，收到 {new!r}")
         old = read_version()
         write_version(new)
+        sync_version_files(new)
         print(f"✓ 版本已更新：{old} → {new}")
         return 0
 

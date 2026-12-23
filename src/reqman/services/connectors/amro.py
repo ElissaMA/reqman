@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from ...config import AMRO_AUDIT_FILE, AMRO_RATE_SECONDS
+from ...config import AMRO_AUDIT_FILE, AMRO_RATE_SECONDS, VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ AMRO_API_BASE = "https://me.sichuanair.com/api/v1/plugins"
 
 # AMRO 网关按 User-Agent 拦截非浏览器指纹（httpx 默认 python-httpx/x 与 requests 均被 403）；
 # 所有 AMRO 调用必须经 amro_client() 携带此标识，勿在调用点各自建 AsyncClient。
-AMRO_USER_AGENT = "ReqMan/3.7.1 (AMRO read-only)"
+AMRO_USER_AGENT = f"ReqMan/{VERSION} (AMRO read-only)"
 
 # 只读白名单：仅允许调用以下已实测验证的查询端点（写/导出/生成类端点一律拒绝）
 READONLY_PLUGINS: frozenset[str] = frozenset({

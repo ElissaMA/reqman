@@ -188,7 +188,7 @@ tests/                单元 / integration / performance / e2e 四层
 - **库损坏**：`bash scripts/db.sh restore`（存储层对损坏文件 fail-closed，不会静默清空现场）。
 - **上传失败**：查 `config/nginx-reqman.conf` 的 `client_max_body_size`（当前 20M）与磁盘 `df -h`。
 - **工作包数量超过 20**：系统会自动清理最老的已有工作包并保留新导入包；旧的 `PKG_LIMIT_REACHED` 拒绝写入逻辑已取消。若列表中未见目标包，先核对开工日期、机号/描述筛选和 AMRO 导入是否成功。
-- **AMRO 请求返回 403（网关拦截）**：AMRO 网关按 User-Agent 拦截非浏览器指纹，代码已统一使用 `ReqMan/3.7.1 (AMRO read-only)`（`connectors/amro.py` 的 `AMRO_USER_AGENT`）。若仍 403，说明该主机网络出口不可达 AMRO，需确认公司网络/VPN；排查 `python scripts/amro_diag.py`（只读，打印 DNS/TLS/带与不带 UA 的探活结果）。服务器与用户本机对该策略的差异只在网络出口，与登录配置无关。
+- **AMRO 请求返回 403（网关拦截）**：AMRO 网关按 User-Agent 拦截非浏览器指纹，代码统一使用 `ReqMan/<应用版本> (AMRO read-only)`（`connectors/amro.py` 的 `AMRO_USER_AGENT` 跟随 `config.VERSION`，独立脚本由版本一致性测试守护）。若仍 403，说明该主机网络出口不可达 AMRO 或网关要求调整指纹，需确认公司网络/VPN；排查 `python scripts/amro_diag.py`（只读，打印 DNS/TLS/带与不带 UA 的探活结果）。服务器与用户本机对该策略的差异只在网络出口，与登录配置无关。
 - **登录配置包版本过旧**：登录脚本 `LOGIN_VERSION`（当前 5）与 `AMRO_LOGIN_VERSION` 不一致时 `check-config` 会拒绝，重新下载配置包即可。
 - **登录脚本报 `All connection attempts failed`**：脚本上传凭证时连不上 ReqMan 服务器（httpx 异步客户端连 `127.0.0.1:5001` 的典型报错），即上传地址被回退成本机地址。常见原因：① 换服务器或重新下载配置包后**没重跑 `register_protocol.bat`**，`ReqManLogin://` 仍指向旧配置包目录；② 双击 `start_login.bat` 时配置包内 `UPLOAD_URL` 未注入正确地址。处理：从当前 ReqMan 页面重下配置包 → 解压 → **运行 `register_protocol.bat`（会覆盖旧指向）** → 再点「登录 AMRO」。脚本窗口会打印 `[目标服务器] <地址>` 与 `[上传凭证] <URL>`，据此确认。
 - **登录脚本报"主机不在允许列表内"**：`--server` 传入的地址未通过白名单校验（防凭证外带）。从当前 ReqMan 页面重新下载配置包即可（打包时会注入正确地址与允许主机）。

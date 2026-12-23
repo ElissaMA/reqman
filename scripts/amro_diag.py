@@ -13,7 +13,7 @@ import httpx
 AMRO_HOST = "me.sichuanair.com"
 AMRO_API_URL = f"https://{AMRO_HOST}/api/v1/plugins/MM_PARTNUMBERCHAXUN_LIST"
 AMRO_HOME_URL = f"https://{AMRO_HOST}/views/home.shtml"
-AMRO_USER_AGENT = "ReqMan/3.7.1 (AMRO read-only)"
+AMRO_USER_AGENT = "ReqMan/3.10.12 (AMRO read-only)"
 PROBE_FORM = {"I_HHJ": "", "I_ZLGO_TYP": "01", "I_MFRPN": "ST1946-107", "I_MATER_NO_FLEET": ""}
 
 

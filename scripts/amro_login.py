@@ -15,7 +15,7 @@ UPLOAD_URL = "http://127.0.0.1:5001/inventory/login/upload"
 LOGIN_VERSION = "5"
 # AMRO 网关按 User-Agent 拦截非浏览器指纹（httpx 默认 python-httpx/x 与 requests 均被 403）；
 # 与 src/reqman/services/connectors/amro.py 的 AMRO_USER_AGENT 保持一致。
-AMRO_USER_AGENT = "ReqMan/3.7.1 (AMRO read-only)"
+AMRO_USER_AGENT = "ReqMan/3.10.12 (AMRO read-only)"
 AMRO_HOME_URL = "https://me.sichuanair.com/views/home.shtml"
 AMRO_API_URL = "https://me.sichuanair.com/api/v1/plugins/MM_PARTNUMBERCHAXUN_LIST"
 LOGIN_TIMEOUT_SECONDS = 300

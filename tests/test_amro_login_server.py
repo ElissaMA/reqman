@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from reqman.config import VERSION
+
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "amro_login.py"
 
 
@@ -160,7 +162,7 @@ def test_login_script_carries_amro_user_agent(amro_login):
 
     只断言常量：脚本是否真的把它挂到请求头上，由 test_probe_* 的实际调用覆盖。
     """
-    assert amro_login.AMRO_USER_AGENT == "ReqMan/3.7.1 (AMRO read-only)"
+    assert amro_login.AMRO_USER_AGENT == f"ReqMan/{VERSION} (AMRO read-only)"
 
 
 def test_login_version_bumped(amro_login):
