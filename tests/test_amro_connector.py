@@ -200,6 +200,19 @@ class TestQueryPlugin:
         assert secret not in text
         assert "JSESSIONID" not in text
 
+    def test_audit_rotation_shifts_files(self, tmp_path, monkeypatch):
+        audit = tmp_path / "audit.jsonl"
+        audit.write_bytes(b"x" * 100)
+        previous = tmp_path / "audit.jsonl.1"
+        previous.write_text("previous", encoding="utf-8")
+
+        monkeypatch.setattr(amro, "AMRO_AUDIT_MAX_BYTES", 10)
+        amro._rotate_audit_if_needed(audit)
+
+        assert not audit.exists()
+        assert (tmp_path / "audit.jsonl.1").read_bytes() == b"x" * 100
+        assert (tmp_path / "audit.jsonl.2").read_text(encoding="utf-8") == "previous"
+
     def test_fetch_all_pages_zero_total_with_rows(self, tmp_path, monkeypatch):
         """BM_TSK_LIST 语义：total 恒 0 但有行 → 按空页终止不空转"""
         pages = {1: [{"i": i} for i in range(10)], 2: [{"i": 10}], 3: []}
