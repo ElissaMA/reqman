@@ -153,6 +153,26 @@ class TestToolkitUI:
         for fake in ("navigator.protocolHandler", "document.hasFocus() &&", "localStorage.reqmanToolkit"):
             assert fake not in js, f"出现不可靠的安装检测：{fake}"
 
+    def test_upload_amro_fields_are_html_escaped(self):
+        upload_html = (ROOT / "src/reqman/templates/packages/upload.html").read_text(encoding="utf-8")
+        reqman_js = (ROOT / "src/reqman/static/js/reqman.js").read_text(encoding="utf-8")
+
+        escaped_fields = (
+            "escapeHtml(p.ACNO || '')",
+            "escapeHtml(p.REVTITLE || '')",
+            "escapeHtml(p.ACTYPE || '')",
+            "escapeHtml(p.ENGTYPE || '')",
+            "escapeHtml(mainSquadron(p.ZRFD))",
+            "escapeHtml((p.PLANSTD || '').slice(0, 10))",
+            "escapeHtml(p.LIMH || '')",
+        )
+        for snippet in escaped_fields:
+            assert snippet in upload_html, f"AMRO 动态字段未转义：{snippet}"
+
+        # 确认弹窗必须走 textContent，不能把服务端日期/错误消息当 HTML 注入。
+        assert "body: replaceConfirmMessage(d.data)" in upload_html
+        assert "textContent = options.body" in reqman_js
+
 
 class TestToolkitShipsAccessCode:
     """凭据随包提供：解压后零配置即可导出，用户无需新建 .access_code。"""

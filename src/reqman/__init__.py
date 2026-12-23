@@ -138,6 +138,11 @@ def create_app(db_file=None, cookie_file=None):
         from flask import redirect
         return redirect("/upload")
 
+    @app.get("/healthz")
+    def healthz():
+        """轻量存活探针：不访问数据库、AMRO 或外部网络，避免被鉴权/依赖状态影响。"""
+        return jsonify(status="ok")
+
     # API 规范文档端点
     @app.route("/api/spec")
     def api_spec():

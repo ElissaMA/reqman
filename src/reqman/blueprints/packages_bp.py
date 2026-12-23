@@ -301,7 +301,9 @@ def _amro_err(kind, exc=None):
         return api_error(amro_sync.query_busy_message()
                          or "已有查询任务进行中，请等待完成后再查询", "QUERY_BUSY", 409)
     if kind == "amro":
-        return api_error(f"AMRO 请求失败: {exc}", "AMRO_ERROR", 502)
+        # 详细异常已在路由侧 logger.exception 记录；不把 httpx/URL/内部路径直接返回浏览器。
+        logger.warning("AMRO 上游请求失败: %s", exc)
+        return api_error("AMRO 请求失败，请检查登录状态或网络后重试", "AMRO_ERROR", 502)
     raise ValueError(f"未知 AMRO 错误类型: {kind}")
 
 
