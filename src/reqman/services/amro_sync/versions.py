@@ -37,7 +37,13 @@ BJ = ZoneInfo("Asia/Shanghai")
 AMRO_FLA_PLUGIN = "TD_JC_NRCJC_LIST"
 
 from .packages import build_package_label
-from .query_runner import get_last_query_result, get_query_status, run_query, save_last_query_result
+from .query_runner import (
+    get_last_query_result,
+    get_query_status,
+    run_query,
+    safe_task_error,
+    save_last_query_result,
+)
 
 
 def _wd(row: dict | None) -> str:
@@ -397,14 +403,16 @@ def start_package_version_check(store, session_store, package_id: str, pkg_data:
                 data={"cancelled_items": report["cancelled"]})
             return summary
         except Exception as exc:
-            # 失败快照：让「上次检查失败」在刷新/重启后仍可见（原实现只有短暂的 toast）
+            # 失败快照：让「上次检查失败」在刷新/重启后仍可见（原实现只有短暂的 toast）。
+            # 详细异常由 run_query/服务端日志记录；持久化状态只保存安全消息和错误码。
+            error_code, error_message = safe_task_error(exc)
             try:
                 save_last_query_result(
                     "package_version", "检查工作包工卡版本",
-                    f"版本检查失败（{label}）：{exc}",
+                    f"版本检查失败（{label}）：{error_message}",
                     output_dir=amro_sync.OUTPUT_DIR,
-                    data={"error": str(exc), "package_id": package_id,
-                          "label": label, "cancelled_items": []},
+                    data={"error": error_message, "error_code": error_code,
+                          "package_id": package_id, "label": label, "cancelled_items": []},
                 )
             except Exception:
                 logger.warning("逐包版本检查失败摘要写入失败", exc_info=True)

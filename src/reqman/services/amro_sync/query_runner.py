@@ -81,6 +81,22 @@ class QueryBusyError(RuntimeError):
     """全局查询互斥冲突（已有查询在跑）。"""
 
 
+def safe_task_error(exc: BaseException) -> tuple[str, str]:
+    """把后台任务异常转换为可展示的错误码和安全中文消息。
+
+    详细异常由 runner/调用方写服务端日志；状态文件和前端轮询不保留 httpx URL、
+    本地路径或第三方响应细节。按异常类名映射，避免连接器与任务运行器循环导入。
+    """
+    name = type(exc).__name__
+    if name == "AmroSessionExpired":
+        return "LOGIN_EXPIRED", "AMRO 登录已失效，请重新运行登录脚本后重试"
+    if name == "AmroBlocked":
+        return "AMRO_BLOCKED", "AMRO 网关拒绝当前请求，请检查网络或联系管理员"
+    if name == "QueryBusyError":
+        return "QUERY_BUSY", "已有查询任务进行中，请等待完成后再查询"
+    return "TASK_FAILED", "查询失败，请检查登录状态、网络或稍后重试"
+
+
 
 
 
@@ -102,8 +118,10 @@ def run_query(key: str, label: str, job, extra: dict | None = None) -> bool:
                                  "finished_at": _now(), "summary": summary, **extra}
         except Exception as exc:
             logger.exception("AMRO 查询任务失败: %s", label)
+            error_code, error_message = safe_task_error(exc)
             QUERY_STATUS[key] = {"status": "error", "label": label,
-                                 "finished_at": _now(), "error": str(exc), **extra}
+                                 "finished_at": _now(), "error": error_message,
+                                 "error_code": error_code, **extra}
         finally:
             end_query(token)
 
@@ -115,8 +133,10 @@ def run_query(key: str, label: str, job, extra: dict | None = None) -> bool:
         # 线程启动失败（资源耗尽等）：必须回滚已占用的全局锁与假运行态，
         # 否则此后所有 AMRO 查询都会永久返回 busy。
         logger.exception("AMRO 查询线程启动失败: %s", label)
+        error_code, error_message = safe_task_error(exc)
         QUERY_STATUS[key] = {"status": "error", "label": label,
-                             "finished_at": _now(), "error": f"任务启动失败：{exc}", **extra}
+                             "finished_at": _now(), "error": error_message,
+                             "error_code": error_code, **extra}
         end_query(token)
         return False
     return True
