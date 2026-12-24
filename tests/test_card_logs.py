@@ -29,6 +29,46 @@ class TestCardLogs:
         logs = json_store.get_logs(operation="update")
         assert len(logs) >= 1
 
+    def test_revision_event_writes_revise_log(self, json_store: JsonStore):
+        """AMRO 改版事件在批量更新事务中写为 revise 日志，不产生普通 update 日志。"""
+        card = json_store.add("CSC-REV-001", "改版测试", "发动机", "A", "")
+        event = {
+            "card_id": card["id"],
+            "task_code": "CSC-REV-001",
+            "task_name": "改版测试",
+            "old_wd": "2025-01-01",
+            "new_wd": "2026-12-20",
+            "old_revision_reason": "旧原因",
+            "revision_reason": "新原因",
+            "old_revision_content": "旧内容",
+            "revision_content": "新内容",
+        }
+
+        json_store.bulk_update(
+            {card["id"]: {
+                "write_date": "2026-12-20",
+                "revision_reason": "新原因",
+                "revision_content": "新内容",
+            }},
+            log=False,
+            touch=False,
+            revision_events=[event],
+        )
+
+        logs = json_store.get_logs(operation="revise")
+        assert len(logs) == 1
+        log = logs[0]
+        assert log["target_type"] == "card"
+        assert log["target_identifier"] == "CSC-REV-001"
+        fields = {change["field"]: change for change in log["changes"]}
+        assert fields["write_date"]["old"] == "2025-01-01"
+        assert fields["write_date"]["new"] == "2026-12-20"
+        assert fields["revision_reason"]["old"] == "旧原因"
+        assert fields["revision_reason"]["new"] == "新原因"
+        assert fields["revision_content"]["old"] == "旧内容"
+        assert fields["revision_content"]["new"] == "新内容"
+        assert json_store.get_logs(operation="update") == []
+
     def test_delete_log(self, json_store: JsonStore):
         """删除工卡产生日志"""
         r = json_store.add("CARD-001", "待删除", "发动机", "A", "")

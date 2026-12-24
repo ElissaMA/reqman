@@ -16,6 +16,9 @@ OPERATION_LABELS = {
     "add": "新增",
     "update": "修改",
     "delete": "删除",
+    "cancel": "作废",
+    "restore": "恢复",
+    "revise": "改版",
 }
 
 # 目标类型中文显示
@@ -29,16 +32,33 @@ TARGET_TYPE_LABELS = {
 PAGE_SIZE_OPTIONS = (10, 20, 50, 100)
 DEFAULT_PAGE_SIZE = 20
 
-# 字段中文标签（用于展示变更内容）
+# 字段中文标签（用于展示变更内容和结构化筛选）
 FIELD_LABELS = {
     "task_code": "工卡编码",
     "task_name": "工卡名称",
     "category": "分类",
+    "task_type": "工种",
+    "remark": "备注",
+    "manuals": "参考手册",
     "tools": "工具",
     "materials": "航材",
+    "set_id": "工卡组",
+    "tools_confirmed": "工具确认",
+    "materials_confirmed": "航材确认",
+    "reminder_type": "提醒类型",
+    "card_ok": "工卡状态",
+    "reminder_confirmed": "提醒确认",
     "name": "名称",
     "description": "描述",
+    "reg": "飞机注册号",
+    "model": "机型",
+    "engine": "发动机",
+    "fsn": "FSN",
+    "msn": "MSN",
+    "apu": "APU",
     "write_date": "编写日期",
+    "revision_reason": "改版原因",
+    "revision_content": "修订内容",
 }
 
 
@@ -82,11 +102,13 @@ def _build_filtered_logs(args: dict) -> list:
     if target_type:
         logs = [log for log in logs if log.get("target_type") == target_type]
 
-    # 按关键词搜索（目标标识/目标名称）
-    keyword = args.get("keyword", "").strip()
-    if keyword:
-        kw = keyword.lower()
-        logs = [log for log in logs if kw in (log.get("target_identifier") or "").lower() or kw in (log.get("target_name") or "").lower()]
+    # 按变更字段筛选（结构化筛选，不提供自由关键词搜索）
+    change_field = args.get("change_field", "").strip()
+    if change_field:
+        logs = [
+            log for log in logs
+            if any((change or {}).get("field") == change_field for change in (log.get("changes") or []))
+        ]
 
     # 按日期筛选（起始—结束区间：起止同为一天即单日；仅填起始=该日起至今）
     date_from = args.get("date_from", "").strip()
@@ -109,7 +131,7 @@ def list_logs():
     args = {
         "operation": request.args.get("operation", "").strip(),
         "target_type": request.args.get("target_type", "").strip(),
-        "keyword": request.args.get("keyword", "").strip(),
+        "change_field": request.args.get("change_field", "").strip(),
         "date_from": request.args.get("date_from", "").strip(),
         "date_to": request.args.get("date_to", "").strip(),
     }

@@ -664,9 +664,17 @@ def _apply_card_row(card: dict, row: dict | None) -> tuple[str, dict, dict]:
     if not new_wd:
         return "skip", {}, {}
     old_wd = str(card.get("write_date", "")).strip()
+    old_revision_reason = str(card.get("revision_reason", "") or "")
+    old_revision_content = str(card.get("revision_content", "") or "")
     reason, content = _rev_fields(code, row)
-    extra = {"old_wd": old_wd, "new_wd": new_wd,
-             "revision_reason": reason, "revision_content": content}
+    extra = {
+        "old_wd": old_wd,
+        "new_wd": new_wd,
+        "old_revision_reason": old_revision_reason,
+        "revision_reason": reason,
+        "old_revision_content": old_revision_content,
+        "revision_content": content,
+    }
     text_updates = {}
     if card.get("revision_reason", "") != reason:
         text_updates["revision_reason"] = reason
@@ -718,11 +726,14 @@ async def full_version_check(store, client, cookies, *, fetch=None, query=None) 
                 "AMRO 返回的编写日期（WRITE_DATE）为空，无法判定版本")
         if kind in ("revised", "new_added"):
             write_date_updates[card["id"]] = updates
-            entry = {"task_code": code,
+            entry = {"card_id": card.get("id"),
+                     "task_code": code,
                      "task_name": card.get("task_name", ""),
                      "category": card.get("category", ""),
                      "old_wd": extra["old_wd"], "new_wd": extra["new_wd"],
+                     "old_revision_reason": extra["old_revision_reason"],
                      "revision_reason": extra["revision_reason"],
+                     "old_revision_content": extra["old_revision_content"],
                      "revision_content": extra["revision_content"]}
             (revised if kind == "revised" else new_added).append(entry)
         elif updates:
@@ -730,7 +741,7 @@ async def full_version_check(store, client, cookies, *, fetch=None, query=None) 
             write_date_updates[card["id"]] = updates
     if write_date_updates:
         # 自动批量刷新：不写操作日志、不刷"新建/编辑时间"（变化以改版清单输出为准）
-        store.bulk_update(write_date_updates, log=False, touch=False)
+        store.bulk_update(write_date_updates, log=False, touch=False, revision_events=revised)
     return {"revised": revised, "new_added": new_added, "cancelled": cancelled, "checked": checked,
             "skipped_dp": skipped_dp, "skipped_other": skipped_other,
             "skipped_total": skipped_dp + skipped_other}
@@ -786,11 +797,14 @@ async def check_cards_against_amro(store, client, cookies, task_codes, *, fetch=
                 "AMRO 返回的编写日期（WRITE_DATE）为空，无法判定版本")
         if kind in ("revised", "new_added"):
             write_date_updates[card["id"]] = updates
-            entry = {"task_code": code,
+            entry = {"card_id": card.get("id"),
+                     "task_code": code,
                      "task_name": card.get("task_name", ""),
                      "category": card.get("category", ""),
                      "old_wd": extra["old_wd"], "new_wd": extra["new_wd"],
+                     "old_revision_reason": extra["old_revision_reason"],
                      "revision_reason": extra["revision_reason"],
+                     "old_revision_content": extra["old_revision_content"],
                      "revision_content": extra["revision_content"]}
             (revised if kind == "revised" else new_added).append(entry)
         elif updates:
@@ -798,7 +812,7 @@ async def check_cards_against_amro(store, client, cookies, task_codes, *, fetch=
             write_date_updates[card["id"]] = updates
     if write_date_updates:
         # 自动批量刷新：不写操作日志、不刷"新建/编辑时间"（变化以改版清单输出为准）
-        store.bulk_update(write_date_updates, log=False, touch=False)
+        store.bulk_update(write_date_updates, log=False, touch=False, revision_events=revised)
     return {"revised": revised, "new_added": new_added, "cancelled": cancelled, "checked": checked,
             "skipped_dp": skipped_dp, "skipped_other": skipped_other,
             "skipped_not_in_store": skipped_not_in_store,

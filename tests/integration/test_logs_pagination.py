@@ -79,20 +79,46 @@ class TestLogsPaginationPage:
 
     def test_empty_state(self, prefilled_client):
         """无匹配日志时显示空状态"""
-        resp = prefilled_client.get("/card/logs", query_string={"keyword": "不存在的关键词XYZ"})
+        resp = prefilled_client.get("/card/logs", query_string={"operation": "revise"})
         data = resp.get_data(as_text=True)
         assert resp.status_code == 200
         assert '共 <span class="fw-bold">0</span> 条' in data
         assert "暂无日志记录" in data
 
-    def test_keyword_filter_server_side(self, prefilled_client):
-        """关键词筛选在服务端生效（不再全量传前端）"""
-        resp = prefilled_client.get("/card/logs", query_string={"keyword": "ENG-001"})
+    def test_change_field_filter_server_side(self, prefilled_client, store):
+        """变更字段筛选在服务端生效（不再提供自由关键词搜索）"""
+        card = store.add("FIELD-001", "旧名称", "发动机", "A", "")
+        store.update(card["id"], task_name="FIELD-001-新名称")
+
+        resp = prefilled_client.get("/card/logs", query_string={"change_field": "task_name"})
         data = resp.get_data(as_text=True)
         assert resp.status_code == 200
-        assert "ENG-001" in data
-        # 不包含 logData 全量 JSON（确认已移除客户端数据传递）
+        assert "FIELD-001" in data
         assert "logData" not in data
+
+        tbody = data.split("<tbody>")[1].split("</tbody>")[0]
+        assert "log-field-list" in tbody
+        assert "工卡名称" in tbody
+        assert "log-change-line" not in tbody
+
+    def test_revision_log_renders_full_old_new(self, prefilled_client, store):
+        """改版日志展示完整旧值→新值，而不是人工日志的字段名摘要。"""
+        db = store._read()
+        store._add_log(db, "revise", "card", 999, "REV-001", "改版测试", [
+            {"field": "write_date", "old": "2025-01-01", "new": "2026-12-20"},
+            {"field": "revision_reason", "old": "旧原因", "new": "新原因"},
+            {"field": "revision_content", "old": "旧内容", "new": "新内容"},
+        ])
+        store._write(db)
+
+        resp = prefilled_client.get("/card/logs", query_string={"operation": "revise"})
+        data = resp.get_data(as_text=True)
+        assert resp.status_code == 200
+        assert "REV-001" in data
+        assert "log-change-line" in data
+        assert "2025-01-01" in data and "2026-12-20" in data
+        assert "旧原因" in data and "新原因" in data
+        assert "旧内容" in data and "新内容" in data
 
     def test_filter_date_range(self, prefilled_client, store):
         """日期区间筛选：仅起始=该日起至今；起止同值=单日；区间=含两端。

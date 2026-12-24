@@ -150,12 +150,15 @@ class CardStore(JsonStoreCore):
             self._write(db)
             return self._norm(card, "card")
 
-    def bulk_update(self, updates: dict, *, log: bool = True, touch: bool = True) -> None:
+    def bulk_update(self, updates: dict, *, log: bool = True, touch: bool = True,
+                    revision_events: list[dict] | None = None) -> None:
         """批量更新工卡字段：单次读取 + 单次写入，消除逐卡 update 的 N+1 全文件 IO。
 
         updates: {card_id: {field: value, ...}}；支持 write_date/card_ok 等合法字段，
         自动维护工卡号索引与变更日志（与 update 行为一致）。
-        log=False：不写操作日志（自动批量刷新场景）；touch=False：不刷新 log_time。
+        log=False：不写普通 update 操作日志（AMRO 自动批量刷新场景）；touch=False：不刷新 log_time。
+        revision_events：AMRO 检测到的改版条目；仅随非空 updates 的版本检查同步提交，和工卡更新、
+        revise 审计日志在同一次 JsonStore 写盘中完成，不是独立审计写入入口。
         人工操作保持默认 log=True, touch=True。
         """
         if not updates:
@@ -191,6 +194,18 @@ class CardStore(JsonStoreCore):
                     changes = self._detect_changes(old_card, card, self._CARD_FIELDS)
                     self._add_log(db, "update", "card", card_id,
                                   card.get("task_code", ""), card.get("task_name", ""), changes)
+            if revision_events:
+                for event in revision_events:
+                    revision_changes = [
+                        {"field": "write_date", "old": event.get("old_wd", ""), "new": event.get("new_wd", "")},
+                        {"field": "revision_reason", "old": event.get("old_revision_reason", ""), "new": event.get("revision_reason", "")},
+                        {"field": "revision_content", "old": event.get("old_revision_content", ""), "new": event.get("revision_content", "")},
+                    ]
+                    self._add_log(
+                        db, "revise", "card", event.get("card_id"),
+                        event.get("task_code", ""), event.get("task_name", ""),
+                        revision_changes,
+                    )
             self._write(db)
 
     def delete(self, card_id: int) -> bool:

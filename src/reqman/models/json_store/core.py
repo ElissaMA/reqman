@@ -82,7 +82,7 @@ _EMPTY_DB = {
 }
 
 # 操作日志保留上限：每次新增日志后自动清理多余旧条目
-MAX_LOGS = 500
+MAX_LOGS = 1000
 
 # 运行时数据（不纳入 Git 追踪）的键列表
 _RUNTIME_KEYS = {

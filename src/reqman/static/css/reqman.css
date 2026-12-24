@@ -318,6 +318,36 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .sort-arrow { color: var(--rm-blue-600); font-size: 10px; }
 .table-action { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; }
 
+/* 操作日志：固定高密度列宽，把剩余空间留给变更内容 */
+.log-table { min-width: 1240px; table-layout: fixed; }
+.log-table th, .log-table td { vertical-align: top; }
+.log-table .col-index { width: 52px; }
+.log-table .col-id { width: 64px; }
+.log-table .col-time { width: 148px; }
+.log-table .col-operation { width: 84px; }
+.log-table .col-target-type { width: 96px; }
+.log-table .col-target-id { width: 170px; }
+.log-table .col-target-name { width: 180px; }
+.log-table td:nth-child(3) { white-space: nowrap; }
+.log-table td:nth-child(6) code { white-space: normal; overflow-wrap: anywhere; }
+.log-table td:nth-child(7),
+.log-table .log-cell-changes { overflow-wrap: anywhere; word-break: break-word; }
+.log-table .log-change-line {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.log-table .log-change-line + .log-change-line {
+    margin-top: .25rem;
+    padding-top: .25rem;
+    border-top: 1px dashed var(--rm-line);
+}
+.log-table .log-changes pre { max-width: 100%; white-space: pre-wrap; word-break: break-word; }
+.log-table .log-field-list { display: block; line-height: 1.7; }
+.log-table .log-field-name { white-space: nowrap; }
+.log-table .log-field-sep { margin: 0 .35rem; color: var(--rm-line-strong); }
+
 /* 工作包列表：机号/描述/开工日期是主识别信息，准备日期弱化 */
 #wpTable .wp-key-reg strong,
 #wpTable .wp-key-desc strong { color: var(--rm-navy-900); font-weight: 800; }

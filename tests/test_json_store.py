@@ -467,16 +467,19 @@ class TestCorruptionSafety:
 
 
 class TestLogAutoTrim:
-    def test_add_log_auto_trims_to_500(self, json_store):
-        """每次新增日志自动清理：仅保留最新500条（本地/服务器同一行为）"""
+    def test_add_log_auto_trims_to_limit(self, json_store):
+        """每次新增日志自动清理：仅保留最新 MAX_LOGS 条（本地/服务器同一行为）"""
+        from reqman.models.json_store.core import MAX_LOGS
+
         db = json_store._read()
-        for i in range(505):
+        total = MAX_LOGS + 5
+        for i in range(total):
             json_store._add_log(db, "add", "card", i, f"C-{i}", "", [])
         json_store._write(db)
-        logs = json_store.get_logs(limit=1000)
-        assert len(logs) == 500
+        logs = json_store.get_logs(limit=MAX_LOGS)
+        assert len(logs) == MAX_LOGS
         ids = {l["id"] for l in logs}
-        assert 505 in ids  # 最新保留
+        assert total in ids  # 最新保留
         assert 1 not in ids and 5 not in ids  # 最旧丢弃
 
 

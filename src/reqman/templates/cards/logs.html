@@ -22,6 +22,9 @@
                     <option value="add" {{ 'selected' if filters.operation == 'add' }}>新增</option>
                     <option value="update" {{ 'selected' if filters.operation == 'update' }}>修改</option>
                     <option value="delete" {{ 'selected' if filters.operation == 'delete' }}>删除</option>
+                    <option value="cancel" {{ 'selected' if filters.operation == 'cancel' }}>作废</option>
+                    <option value="restore" {{ 'selected' if filters.operation == 'restore' }}>恢复</option>
+                    <option value="revise" {{ 'selected' if filters.operation == 'revise' }}>改版</option>
                 </select>
             </div>
             <div class="col-auto">
@@ -34,10 +37,13 @@
                 </select>
             </div>
             <div class="col-auto">
-                <label class="form-label small mb-1 text-muted">关键词</label>
-                <input type="text" name="keyword" class="form-control form-control-sm"
-                       placeholder="搜索..." style="width:120px" value="{{ filters.keyword }}"
-                       onchange="this.form.submit()">
+                <label class="form-label small mb-1 text-muted">变更字段</label>
+                <select name="change_field" class="form-select form-select-sm" style="width:150px" onchange="this.form.submit()">
+                    <option value="">全部字段</option>
+                    {% for value, label in field_labels.items() %}
+                    <option value="{{ value }}" {{ 'selected' if filters.change_field == value }}>{{ label }}</option>
+                    {% endfor %}
+                </select>
             </div>
             <div class="col-auto">
                 <label class="form-label small mb-1 text-muted">起始日期</label>
@@ -61,13 +67,23 @@
     <div class="card-body p-0">
         <div class="table-responsive">
             <table class="table table-hover table-sm mb-0 log-table">
+                <colgroup>
+                    <col class="col-index">
+                    <col class="col-id">
+                    <col class="col-time">
+                    <col class="col-operation">
+                    <col class="col-target-type">
+                    <col class="col-target-id">
+                    <col class="col-target-name">
+                    <col class="col-changes">
+                </colgroup>
                 <thead class="table-light">
                     <tr>
-                        <th style="width:50px">序号</th>
-                        <th style="width:60px">编号</th>
-                        <th style="width:150px">时间</th>
-                        <th style="width:80px">操作</th>
-                        <th style="width:90px">目标类型</th>
+                        <th>序号</th>
+                        <th>编号</th>
+                        <th>时间</th>
+                        <th>操作</th>
+                        <th>目标类型</th>
                         <th>目标标识</th>
                         <th>目标名称</th>
                         <th>变更内容</th>
@@ -75,7 +91,7 @@
                 </thead>
                 <tbody>
                 {% for log in logs %}
-                    {% set op_badge = {'add': 'bg-success', 'update': 'bg-primary', 'delete': 'bg-danger'}.get(log.operation, 'bg-secondary') %}
+                    {% set op_badge = {'add': 'bg-success', 'update': 'bg-primary', 'delete': 'bg-danger', 'cancel': 'bg-warning text-dark', 'restore': 'bg-success', 'revise': 'bg-info text-dark'}.get(log.operation, 'bg-secondary') %}
                     {% set tt_badge = {'card': 'bg-info text-dark', 'set': 'bg-warning text-dark', 'aircraft': 'bg-secondary'}.get(log.target_type, 'bg-light text-dark') %}
                     {% set changes = log.changes or [] %}
                     <tr class="log-row" style="cursor:pointer" data-target-type="{{ log.target_type }}" data-target-id="{{ log.target_id or '' }}" onclick="previewTarget(this)">
@@ -86,14 +102,28 @@
                         <td><span class="badge {{ tt_badge }}">{{ target_type_labels.get(log.target_type, log.target_type) }}</span></td>
                         <td><code class="small">{{ log.target_identifier or '' }}</code></td>
                         <td class="small">{{ log.target_name or '' }}</td>
-                        <td class="small" style="max-width:350px">
+                        <td class="small log-cell-changes">
                         {% if changes %}
-                            {% set first = changes[0] %}
-                            {% set flabel = field_labels.get(first.field, first.field) %}
-                            {% set nv = first.new %}
-                            {% if nv is not string %}{% set nv = nv|tojson %}{% endif %}
-                            {% if nv|length > 40 %}{% set nv = nv[:40] ~ '…' %}{% endif %}
-                            <span title="{{ format_changes(changes)|e }}">{{ flabel }}: {{ nv }}{% if changes|length > 1 %} <span class="text-muted">…等{{ changes|length }}项</span>{% endif %}</span>
+                            {% if log.operation == 'revise' %}
+                            <div class="log-changes log-revision-changes d-flex flex-column gap-1" data-summary="{{ format_changes(changes)|e }}">
+                            {% for c in changes %}
+                                {% set old_empty = c.old is none or c.old == '' %}
+                                {% set new_empty = c.new is none or c.new == '' %}
+                                <div class="log-change-line">
+                                    <span class="text-muted">{{ field_labels.get(c.field, c.field) }}：</span>
+                                    <span class="text-muted text-decoration-line-through">{{ '—' if old_empty else c.old }}</span>
+                                    <span class="mx-1">→</span>
+                                    <span class="fw-medium">{{ '—' if new_empty else c.new }}</span>
+                                </div>
+                            {% endfor %}
+                            </div>
+                            {% else %}
+                            <div class="log-changes log-field-list" data-summary="{{ format_changes(changes)|e }}">
+                                {% for c in changes %}
+                                <span class="log-field-name">{{ field_labels.get(c.field, c.field) }}</span>{% if not loop.last %}<span class="log-field-sep" aria-hidden="true">｜</span>{% endif %}
+                                {% endfor %}
+                            </div>
+                            {% endif %}
                         {% else %}
                             -
                         {% endif %}
@@ -164,7 +194,7 @@ function resetFilter() {
     var form = document.getElementById('logFilterForm');
     form.reset();
     var url = new URL(window.location.href);
-    ['operation', 'target_type', 'keyword', 'date_from', 'date_to', 'page'].forEach(function(k) {
+    ['operation', 'target_type', 'change_field', 'date_from', 'date_to', 'page'].forEach(function(k) {
         url.searchParams.delete(k);
     });
     window.location.href = url.toString();
@@ -177,10 +207,10 @@ function previewTarget(el) {
     var id = parseInt(el.getAttribute('data-target-id'), 10);
     if (!type || !id) return;
     // 目标记录若已被删除，附带本次变更摘要，便于追查
-    var changes = el.querySelector('td:last-child span[title]');
+    var changes = el.querySelector('td:last-child .log-changes');
     var note = changes
         ? '<div class="mt-2"><label class="form-label small fw-bold">日志变更</label>'
-          + '<div class="text-muted small">' + escapeHtml(changes.getAttribute('title')) + '</div></div>'
+          + '<div class="text-muted small">' + escapeHtml(changes.getAttribute('data-summary') || changes.textContent) + '</div></div>'
         : '';
     ReqManDetail.open(type, id, { missingNote: note });
 }
