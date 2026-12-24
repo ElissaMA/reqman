@@ -9,11 +9,17 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 from ..config import OUTPUT_DIR
 
 logger = logging.getLogger(__name__)
+
+_REPORT_PACKAGE_ID_RE = re.compile(
+    r"^amro_pkg_version_report_([0-9a-fA-F-]{36})\.xlsx$"
+)
+_PACKAGE_ID_IN_TEXT_RE = re.compile(r"([0-9a-fA-F-]{36})")
 
 
 def _resolve_output_dir(output_dir: str | Path | None) -> Path:
@@ -81,6 +87,58 @@ def delete_work_package_artifacts(package_ids: list[str] | set[str],
         logger.debug("清理旧工作包内存查询状态失败", exc_info=True)
 
     return {"deleted": deleted, "errors": errors}
+
+
+def find_orphan_work_package_ids(store, output_dir: str | Path | None = None) -> set[str]:
+    """找出产物文件仍在、但工作包数据库已不存在的 package_id。
+
+    只识别系统生成且文件名/状态内容带 UUID 的包级产物，避免把用户导出文件误判为孤儿。
+    """
+    directory = _resolve_output_dir(output_dir)
+    orphan_ids: set[str] = set()
+    if not directory.is_dir():
+        return orphan_ids
+
+    for path in directory.glob("amro_pkg_version_report_*.xlsx"):
+        match = _REPORT_PACKAGE_ID_RE.match(path.name)
+        if not match:
+            continue
+        package_id = match.group(1)
+        if not store.get_work_package(package_id):
+            orphan_ids.add(package_id)
+
+    status_file = directory / "last_query_package_version.json"
+    if status_file.is_file():
+        package_id = ""
+        try:
+            data = json.loads(status_file.read_text(encoding="utf-8"))
+            package_id = str(
+                data.get("package_id")
+                or (data.get("data") or {}).get("package_id")
+                or ""
+            ).strip()
+            if not package_id:
+                match = _PACKAGE_ID_IN_TEXT_RE.search(json.dumps(data, ensure_ascii=False))
+                package_id = match.group(1) if match else ""
+        except (OSError, ValueError, TypeError):
+            package_id = ""
+        if package_id and not store.get_work_package(package_id):
+            orphan_ids.add(package_id)
+
+    return orphan_ids
+
+
+def cleanup_orphan_work_package_artifacts(store, output_dir: str | Path | None = None) -> dict:
+    """清理数据库中已删除工作包遗留的版本报告/包状态文件。"""
+    orphan_ids = find_orphan_work_package_ids(store, output_dir=output_dir)
+    if not orphan_ids:
+        return {"package_ids": [], "deleted": [], "errors": []}
+
+    result = delete_work_package_artifacts(orphan_ids, output_dir=output_dir)
+    result["package_ids"] = sorted(orphan_ids)
+    logger.info("清理孤儿工作包产物 package_ids=%s deleted=%s errors=%s",
+                result["package_ids"], len(result.get("deleted", [])), len(result.get("errors", [])))
+    return result
 
 
 def delete_work_package_tree(store, package_id: str, *, reason: str = "manual",

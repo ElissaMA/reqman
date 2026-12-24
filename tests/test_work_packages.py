@@ -124,6 +124,35 @@ class TestWorkPackages:
         assert json_store.get_work_package(wp["package_id"]) is None
         assert not report.exists()
 
+    def test_cleanup_orphan_work_package_artifacts(self, json_store: JsonStore, tmp_path):
+        from reqman.services.work_package_artifacts import cleanup_orphan_work_package_artifacts
+
+        existing = json_store.save_work_package({
+            "reg": "B-1234", "description": "46A", "date": "2026.12.24", "all_items": []})
+        existing_id = existing["package_id"]
+        orphan_id = "11111111-2222-3333-4444-555555555555"
+
+        existing_report = tmp_path / f"amro_pkg_version_report_{existing_id}.xlsx"
+        orphan_report = tmp_path / f"amro_pkg_version_report_{orphan_id}.xlsx"
+        status_file = tmp_path / "last_query_package_version.json"
+        unrelated = tmp_path / "other-report.xlsx"
+        existing_report.write_bytes(b"existing")
+        orphan_report.write_bytes(b"orphan")
+        unrelated.write_bytes(b"keep")
+        status_file.write_text(json.dumps({
+            "download_url": f"/generate/package-version-report?package_id={orphan_id}",
+            "data": {"package_id": orphan_id},
+        }), encoding="utf-8")
+
+        result = cleanup_orphan_work_package_artifacts(json_store, output_dir=tmp_path)
+
+        assert orphan_id in result["package_ids"]
+        assert not result["errors"]
+        assert existing_report.exists()
+        assert not orphan_report.exists()
+        assert not status_file.exists()
+        assert unrelated.exists()
+
     def test_work_package_auto_prunes_to_limit(self, json_store: JsonStore):
         ids = []
         for day in range(1, 22):
