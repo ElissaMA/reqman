@@ -37,6 +37,8 @@
 
 - 提交前必查：CHANGELOG 必改；README/SERVER_README/agent.md 按改动类型同步更新
 - 操作说明维护：涉及用户可见的操作流程、界面按钮/字段、导出产物变化时，同一提交更新 `src/reqman/templates/guide/index.html`（页面「操作说明」`/guide`）；工具包配置步骤只改 `src/reqman/templates/guide/_toolkit_setup.html`（页首与参考手册模块共用）。版本号自动取 `config.VERSION`，使用类型/手册类型及示例自动取 `USAGE_TYPES` / `manual_chapter`，禁止在说明页手写死版本号或重复维护选项清单。
+- 文档同步矩阵：用户可见操作、页面字段、按钮、筛选、日志展示变化 → 同提交更新 `guide/index.html`、`README.md`、`CHANGELOG.md`；部署、备份、cron、环境变量、健康检查、运维排查变化 → 同提交更新 `SERVER_README.md`、`CHANGELOG.md`；版本号、UA、发布元数据变化 → 更新 `CHANGELOG.md` 并运行 `scripts/bump_version.py` 与版本一致性测试；数据存储、日志保留、清理策略、备份内容变化 → 同步 `README.md`、`SERVER_README.md`、`CHANGELOG.md`；纯测试或无行为变化的内部重构按项目习惯记 `CHANGELOG.md`，不强制改用户文档。
+- 提交前文档自检：用户可见行为是否已写进站内说明和 README；运维行为是否已写进 SERVER_README；CHANGELOG 是否覆盖功能、修复、安全、测试/ chore；是否避免在 guide 手写死版本号或重复维护动态选项。
 - 文档生命周期：计划类文档（docs/**/plans、修复计划）执行完成即删除；设计类文档（specs）长期保留；文档必须描述现状而非历史
 - **提交**：汇报结果，等待用户确认后执行 `git commit`
 - **合并**：等待用户确认后执行分支合并

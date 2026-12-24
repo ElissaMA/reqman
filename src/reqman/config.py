@@ -90,7 +90,7 @@ MAX_CONTENT_LENGTH: int = 16 * 1024 * 1024
 #   第一位（主版本）仅用户决定
 #   第二位（大功能）改动前提示用户确认
 #   第三位（小版本）每次提交自动 +1
-VERSION: str = "3.10.12"
+VERSION: str = "3.10.13"
 
 # AMRO 网页端入口：API 根/站点根会呈现登录外壳，已登录会话也需从首页 SPA 进入。
 AMRO_WEB_ORIGIN: str = os.getenv("AMRO_WEB_ORIGIN", "https://me.sichuanair.com").rstrip("/")

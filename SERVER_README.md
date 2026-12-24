@@ -1,13 +1,13 @@
 # ReqMan 定检准备系统 — 服务器运维手册
 
-> V3.10.12 | 目标环境：Ubuntu 22.04 LTS（阿里云）| 公网 80 端口 | 访问地址 http://8.137.15.167
+> V3.10.13 | 目标环境：Ubuntu 22.04 LTS（阿里云）| 公网 80 端口 | 访问地址 http://8.137.15.167
 
 ## 架构与优势
 
 - **稳定单进程**：Gunicorn 1 worker × 4 threads，JSON 存储用进程内锁。`data/reqman_db.json.lock` 实例锁**以 `O_CREAT|O_EXCL` 排他创建**（原子竞争，并发启动只有一方成功），拒绝第二个进程写同一库；误配多 worker / 双开服务会被明确拦下。
 - **反向代理**：Nginx 80 → 127.0.0.1:5001；systemd 托管，开机自启。
   **gzip 已启用**（`config/nginx-reqman.conf`）：工卡列表页 1578KB → 108KB（压缩率 7%）。Flask 层另有无依赖 gzip 兜底，本地开发也生效；两层同时开启时 Nginx 优先，不会重复压缩。
-- **数据安全**：核心 / 运行时双文件分层（原子写 + fsync + 代际校验）；每日自动备份；AMRO 调用全程审计留痕。
+- **数据安全**：核心 / 运行时双文件分层（原子写 + fsync + 代际校验）；每日自动备份；AMRO 调用全程审计留痕，审计 JSONL 按 10MB 轮转并保留 5 份，不记录 Cookie。
 - **参考手册职责边界**：服务器只存**章节号清单**（`type` + `chapter` + `label`），不安装 playwright、不抓取、不存 PDF；导出由本地 Windows 工具按章节号检索 AirNavX 完成，凭据 `.access_code` 只在本地。服务器不承担抓取负载。
 - **只读合规**：对接川航 AMRO 仅读不写，限速 + JSONL 审计，无绕过开关。工作包导入（AMRO/Excel）只保存原始工卡行，**匹配与派生统计仅在点击「重新匹配」时执行**；预览与下载要求已匹配，未匹配返回 409 提示。导入时即校验并标注每张工卡的 `CONDITION`，详情缺状态则拒绝导入并保留原数据；按详情 `PPCBZSM` 备注含“撤销”及 `CONDITION=D/CX` 识别撤销，`BM_CONDITION` 字典给出 `D/CX=撤销`、`N/XZ=新增`，`REVST/PGZT` 不用于工卡撤销判定。
 - **工作包容量**：最多保留 20 个；超过 20 个时自动删除最老的已有工作包，新导入包保留。同机号+同描述视为同一工作包身份；同日重传或日期调整后的新包均需确认覆盖，覆盖后生成新的本地 `package_id`，AMRO `REVNR` 保持不变。
@@ -90,6 +90,7 @@ nginx -t && systemctl reload nginx
 ./venv/bin/pip install -e .     # 有新依赖时（幂等）
 systemctl restart reqman
 curl -s -o /dev/null -w "%{http_code}" http://localhost:5001/   # 期望 2xx/3xx
+curl -s http://localhost:5001/healthz                         # 期望 {"status":"ok"}；不访问数据库/AMRO
 
 # 本地 scp 上传数据：
 # scp data/reqman_db.json data/reqman_db_runtime.json root@8.137.15.167:/root/workspace/reqman/data/
