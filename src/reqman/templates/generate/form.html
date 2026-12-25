@@ -17,12 +17,12 @@
 {% if not_matched %}
 <div class="state-panel state-info error-page">
     <span class="state-mark" aria-hidden="true">i</span>
-    <div><h1>工作包尚未匹配</h1><p>需求单预览在匹配完成后生成。请返回工作包页，点击该工作包的「重新匹配」，再打开预览。</p><a href="/upload" class="btn btn-primary btn-sm mt-3">返回工作包</a></div>
+    <div><h1>工作包尚未匹配</h1><p>需求单预览在匹配完成后生成。请返回工作包页重新点击该工作包行，系统会自动匹配并打开预览。</p><a href="/upload" class="btn btn-primary btn-sm mt-3">返回工作包</a></div>
 </div>
 {% else %}
 <div class="state-panel state-info error-page">
     <span class="state-mark" aria-hidden="true">i</span>
-    <div><h1>请先上传工作清单</h1><p>上传例行清单和其他清单后，点击「重新匹配」完成匹配，再生成需求单预览。</p><a href="/upload" class="btn btn-primary btn-sm mt-3">去上传工作清单</a></div>
+    <div><h1>请先上传工作清单</h1><p>上传例行清单和其他清单后，从工作包列表点击该包打开预览，系统会自动匹配并生成需求单预览。</p><a href="/upload" class="btn btn-primary btn-sm mt-3">去上传工作清单</a></div>
 </div>
 {% endif %}
 {% else %}
@@ -37,18 +37,25 @@
 
 {# 下载操作区置于表头下方，新增/撤销/工具/航材等长表格之前，便于随时取用 #}
 <div class="preview-actions-bar">
-    <span class="preview-actions-label">导出</span>
-    <div class="preview-actions">
-        <button type="button" form="generateForm" class="btn-download" onclick="return confirmGen(event)">下载需求单</button>
-        <button type="button" class="btn-download" onclick="downloadReminder()">下载提醒单</button>
-        <button type="button" class="btn-download" onclick="downloadPkgVersionReport('{{ package_id }}')">下载工卡改版清单</button>
-        <button type="button" class="btn-download" onclick="downloadChecklist('/generate/tool-list')">下载工具借用清单</button>
-        <button type="button" class="btn-download" onclick="downloadChecklist('/generate/chemical-list')">下载开封航化借用清单</button>
-        <div class="dropdown d-inline-block">
-            <button type="button" class="btn-download dropdown-toggle" id="manualExportBtn" data-bs-toggle="dropdown" aria-expanded="false">下载参考手册</button>
-            <ul class="dropdown-menu" id="manualCategoryMenu" aria-labelledby="manualExportBtn"></ul>
+    <div class="preview-actions-group preview-actions-left">
+        <span class="preview-actions-label">导出</span>
+        <div class="preview-actions">
+            <button type="button" form="generateForm" class="btn-download" onclick="return confirmGen(event)">下载需求单</button>
+            <button type="button" class="btn-download" onclick="downloadReminder()">下载提醒单</button>
+            <button type="button" class="btn-download" onclick="downloadPkgVersionReport('{{ package_id }}')">下载工卡改版清单</button>
         </div>
     </div>
+    <div class="preview-actions-group preview-actions-right">
+        <div class="preview-actions">
+            <button type="button" class="btn-download" onclick="downloadChecklist('/generate/tool-list')">下载工具借用清单</button>
+            <button type="button" class="btn-download" onclick="downloadChecklist('/generate/chemical-list')">下载开封航化借用清单</button>
+            <div class="dropdown d-inline-block">
+                <button type="button" class="btn-download dropdown-toggle" id="manualExportBtn" data-bs-toggle="dropdown" aria-expanded="false">下载参考手册</button>
+                <ul class="dropdown-menu" id="manualCategoryMenu" aria-labelledby="manualExportBtn"></ul>
+            </div>
+        </div>
+    </div>
+</div>
 </div>
 
 <div class="card preview-summary">
@@ -135,4 +142,3 @@ window.addEventListener('message', function(event) { if (event.data && event.dat
 })();
 </script>
 {% endblock %}
-

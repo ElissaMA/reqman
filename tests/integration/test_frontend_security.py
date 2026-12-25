@@ -61,3 +61,18 @@ def test_manual_dropdown_escapes_server_provided_names():
     assert "escapeHtml(name)" in html
     assert "escapeHtml(label)" in html
     assert "data-category=" in html
+
+
+def test_version_check_repeat_confirmation_contract():
+    upload_html = _read("src/reqman/templates/packages/upload.html")
+    cards_html = _read("src/reqman/templates/cards/list.html")
+    packages_bp = _read("src/reqman/blueprints/packages_bp.py")
+
+    assert "data-report-finished-at" in upload_html
+    assert "已有工卡改版清单" in upload_html
+    assert "再次检查" in upload_html
+    assert "取消不会重新检查或自动下载" in upload_html
+    assert "existingFullVersionReport" in cards_html
+    assert "再次进行全量版本检查" in cards_html
+    assert "_package_version_report_info" in packages_bp
+    assert "version_report_finished_at" in packages_bp

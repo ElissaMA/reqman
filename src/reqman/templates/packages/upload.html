@@ -13,7 +13,7 @@
 
 {% if work_packages %}
 <div class="card">
-    <div class="card-header"><div><h2>已导入工作包</h2><p class="section-description">点击工作包行进入需求单预览；状态标记表示匹配数据完整度。</p></div><span class="page-count">共 {{ work_packages|length }} 条</span></div>
+        <div class="card-header"><div><h2>已导入工作包</h2><p class="section-description">点击工作包行将按最新工卡数据自动匹配并打开需求单预览；状态标记表示匹配数据完整度。</p></div><span class="page-count">共 {{ work_packages|length }} 条</span></div>
     <div class="card-body p-0">
         {% if amro_last_pkg_ver and amro_last_pkg_ver.data and amro_last_pkg_ver.data.error %}
         <div class="alert alert-danger m-3 mb-0 py-2 px-3 small">上次检查工卡版本失败（{{ amro_last_pkg_ver.finished_at }}）：{{ amro_last_pkg_ver.data.error }}</div>
@@ -37,7 +37,7 @@
                 {% for wp in work_packages %}
                 <tr onclick="window.open('/generate?package_id={{ wp.package_id }}', '_blank')" style="cursor:pointer" class="{% if wp.status == 'warning' %}wp-warning{% elif wp.status == 'danger' %}wp-danger{% endif %}">
                     <td class="wp-key-reg"><strong>{{ wp.aircraft_info.reg if wp.aircraft_info else wp.reg }}</strong></td><td class="wp-key-desc"><strong>{{ (wp.aircraft_info.description if wp.aircraft_info else wp.description) or '' }}</strong></td><td>{{ (wp.aircraft_info.type if wp.aircraft_info else '') or '' }}</td><td>{{ (wp.aircraft_info.engine if wp.aircraft_info else '') or '' }}</td><td>{{ (wp.aircraft_info.squadron if wp.aircraft_info else '') or '' }}</td><td class="wp-key-date"><strong>{{ wp.date }}</strong></td><td>{% if wp.is_matched %}{{ wp.routine_count }}+{{ wp.other_count }}{% else %}—{% endif %}</td><td>{% if wp.is_matched and wp.cancelled_count %}<span class="badge bg-warning text-dark">撤销 {{ wp.cancelled_count }} 张</span>{% else %}—{% endif %}</td><td class="wp-prep-date text-muted">{{ wp.generated_at or '—' }}</td>
-                    <td onclick="event.stopPropagation()"><div class="table-action"><form method="POST" action="/packages/{{ wp.package_id }}/rematch"><button type="submit" class="btn btn-outline-primary btn-sm" onclick="return rematchPack(event, '{{ wp.package_id }}')">重新匹配</button></form><button type="button" class="btn-amro btn-sm" data-package-id="{{ wp.package_id }}" onclick="pkgVersionCheck('{{ wp.package_id }}', this)">检查版本</button></div></td>
+                    <td onclick="event.stopPropagation()"><div class="table-action"><button type="button" class="btn-amro btn-sm" data-package-id="{{ wp.package_id }}" data-report-finished-at="{{ wp.version_report_finished_at or '' }}" onclick="pkgVersionCheck('{{ wp.package_id }}', this)">检查版本</button></div></td>
                 </tr>
                 {% endfor %}
                 </tbody>
@@ -105,19 +105,6 @@ function fileSelected(input, zoneId) {
         zone.querySelector('.file-name').textContent = '✅ ' + fileName;
         zone.querySelector('.file-name').style.display = 'block';
     }
-}
-function rematchPack(e, packageId) {
-    e.preventDefault();
-    window.confirmModal({ title: '重新匹配', body: '重新匹配使用当前数据库与已保存的工卡状态，确认继续？', okText: '重新匹配' }).then(function(ok) {
-        if (!ok) return;
-        var fd = new FormData();
-        fetch('/packages/' + packageId + '/rematch', { method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-            .then(function(r) { return r.json(); }).then(function(d) {
-                if (d && d.success) { window.safeToast(d.message || '重新匹配完成', 'success'); window.location.reload(); }
-                else { window.safeToast((d && d.message) || '重新匹配失败', 'error'); }
-            }).catch(function() { window.safeToast('重新匹配失败', 'error'); });
-    });
-    return false;
 }
 ['wpReg:0','wpDate:5'].forEach(function(p) {
     var id = p.split(':')[0], col = p.split(':')[1];
@@ -241,7 +228,7 @@ function replaceConfirmMessage(data) {
     var oldDates = (data.existing || []).map(function(w) { return w.date || ''; }).filter(Boolean).join('、') || '已有日期';
     var newDate = (data.incoming && data.incoming.date) || '';
     var msg = '发现同机号同描述的已有工作包（旧开工日期：' + oldDates + '）。本次开工日期：' + newDate +
-        '。确认更新并删除旧包？旧包清单、匹配结果、版本检查报告和包状态产物将被永久删除；覆盖后需要重新匹配。';
+        '。确认更新并删除旧包？旧包清单、匹配结果、版本检查报告和包状态产物将被永久删除；覆盖后打开预览会自动重新匹配。';
     if (data.incoming_is_newer === false) {
         msg = '注意：本次日期早于已有最新日期，请确认这是修正或重传包。' + msg;
     }
@@ -301,31 +288,43 @@ function importPack(btn, idx, confirmed) {
 // ===== 工作包行级：检查工作包工卡版本（后台线程，前端轮询进度） =====
 function pkgVersionCheck(packageId, btn) {
     if (!amroRequireLogin()) return;
-    btn.disabled = true;
-    var tr = btn.closest('tr');
-    var reg = tr && tr.cells[0] ? (tr.cells[0].textContent || '').trim() : '';
-    var desc = tr && tr.cells[1] ? (tr.cells[1].textContent || '').trim() : '';
-    var label = (reg + ' ' + desc).trim() || packageId;   // 进度条显示机号+描述，不再显示编号
-    var card = window.QueryCard.run('qCardPkgVerCheck', '检查工作包工卡版本 - ' + label);
-    var fd = new FormData();
-    fd.append('package_id', packageId);
-    fetch('/packages/' + packageId + '/amro-version-check', { method: 'POST', body: fd,
-        headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-        .then(function(r) { return r.json().then(function(d) { return {code: r.status, d: d}; }); })
-        .then(function(x) {
-            if (x.code === 200 && x.d.success) {
-                pollPkgVersionCheck(packageId, card);
-            } else if (x.code === 409) {
+    var finishedAt = (btn.getAttribute('data-report-finished-at') || '').trim();
+    var startCheck = function() {
+        btn.disabled = true;
+        var tr = btn.closest('tr');
+        var reg = tr && tr.cells[0] ? (tr.cells[0].textContent || '').trim() : '';
+        var desc = tr && tr.cells[1] ? (tr.cells[1].textContent || '').trim() : '';
+        var label = (reg + ' ' + desc).trim() || packageId;
+        var card = window.QueryCard.run('qCardPkgVerCheck', '检查工作包工卡版本 - ' + label);
+        var fd = new FormData();
+        fd.append('package_id', packageId);
+        fetch('/packages/' + packageId + '/amro-version-check', { method: 'POST', body: fd,
+            headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function(r) { return r.json().then(function(d) { return {code: r.status, d: d}; }); })
+            .then(function(x) {
+                if (x.code === 200 && x.d.success) {
+                    pollPkgVersionCheck(packageId, card);
+                } else if (x.code === 409) {
+                    btn.disabled = false;
+                    card.fail((x.d && x.d.message) || '已有查询任务进行中');
+                } else {
+                    btn.disabled = false;
+                    card.fail((x.d && x.d.message) || '启动失败');
+                }
+            }).catch(function() {
                 btn.disabled = false;
-                card.fail((x.d && x.d.message) || '已有查询任务进行中');
-            } else {
-                btn.disabled = false;
-                card.fail((x.d && x.d.message) || '启动失败');
-            }
-        }).catch(function() {
-            btn.disabled = false;
-            card.fail('启动失败');
-        });
+                card.fail('启动失败');
+            });
+    };
+    if (finishedAt) {
+        window.confirmModal({
+            title: '已有工卡改版清单',
+            body: '该工作包已有 ' + finishedAt + ' 完成的工卡改版清单。\n取消不会重新检查或自动下载；如需当前清单，请进入需求单预览页使用下载按钮。确认重新检查后，新结果将覆盖当前报告。',
+            okText: '再次检查'
+        }).then(function(ok) { if (ok) startCheck(); });
+        return;
+    }
+    startCheck();
 }
 
 function buildVersionSummary(label, s) {

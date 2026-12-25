@@ -25,7 +25,7 @@ from ..services.form_generator import generate_form
 from ..services.manuals_service import collect_manuals
 from ..services.manuals_service import summary as manuals_summary_of
 from ..services.reminder_generator import generate_reminder
-from ..services.work_package_matcher import is_cancelled_item, without_cancelled
+from ..services.work_package_matcher import is_cancelled_item, rematch_and_save, without_cancelled
 from ..utils.error_handlers import NotFoundError, TemplateContractError, is_ajax
 from ..utils.response import api_error, api_success
 
@@ -40,8 +40,8 @@ def _get_store():
 
 
 def _package_not_matched_response():
-    """未匹配工作包在预览/下载侧的统一拦截：不自动匹配，提示先去「重新匹配」。"""
-    return api_error("该工作包尚未匹配，请返回工作包页点击「重新匹配」后再操作",
+    """导出 POST 在工作包尚未由预览打开/自动匹配时的统一拦截。"""
+    return api_error("该工作包尚未匹配，请先打开工作包预览完成匹配后再下载",
                      "PACKAGE_NOT_MATCHED", 409)
 
 
@@ -58,14 +58,13 @@ def generate():
     pkg_data = _get_store().get_work_package(package_id)
     if not pkg_data:
         raise NotFoundError("数据已过期，请重新上传工作清单")
-    # 正常工作包本就不标注工卡状态（仅临时变更有标识），缺 CONDITION 不是异常：
-    # 撤销判定由备注「撤销」或 CONDITION∈{D,CX} 显式给出，故不在此拦截。
-    # 匹配只在「重新匹配」时发生；预览不自动匹配，未匹配则提示
-    if not pkg_data.get("is_matched"):
-        if is_ajax():
-            return _package_not_matched_response()
-        return render_template("generate/form.html", has_data=False,
-                               not_matched=True, package_id=package_id)
+    # GET 打开预览时按当前本地工卡数据即时重匹配，保证多人更新基础数据后可见最新结果。
+    # 导出 POST 不二次重算，只消费预览打开时已保存的匹配快照；未匹配直接拦截导出 API。
+    if request.method == "GET":
+        card_service = current_app.extensions.get("card_service")
+        pkg_data = rematch_and_save(pkg_data, _get_store(), card_service)
+    elif not pkg_data.get("is_matched"):
+        return _package_not_matched_response()
 
     if request.method == "POST":
         try:

@@ -540,14 +540,7 @@ def test_cancelled_worklist_preview(page, server_base):
     assert upload.status == 200 and upload.json()["success"]
     package_id = upload.json()["data"]["package_id"]
 
-    # 上传只存原始清单：预览先提示尚未匹配
-    page.goto(server_base + "/generate?package_id=" + package_id)
-    assert page.get_by_role("heading", name="工作包尚未匹配").count() == 1
-
-    # 点击「重新匹配」后才匹配成功
-    rematch = page.request.post(server_base + f"/packages/{package_id}/rematch", headers=headers)
-    assert rematch.status == 200 and rematch.json()["success"]
-
+    # 上传只存原始清单；打开预览时自动匹配
     page.goto(server_base + "/generate?package_id=" + package_id)
     page.wait_for_selector(".preview-summary")
     section = page.locator(".card", has=page.get_by_role("heading", name="撤销工卡"))

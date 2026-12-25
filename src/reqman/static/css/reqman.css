@@ -518,9 +518,24 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     align-items: center;
     gap: 8px;
 }
+.preview-actions-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+.preview-actions-right {
+    margin-left: auto;
+    justify-content: flex-end;
+}
 
 @media (max-width: 767.98px) {
+    .preview-actions-bar { align-items: stretch; }
+    .preview-actions-group,
     .preview-actions-bar .preview-actions { width: 100%; }
+    .preview-actions-right { margin-left: 0; }
+    .preview-actions-right .preview-actions { justify-content: flex-start; }
 }
 .selected-cards-area { min-height: 62px; background: #f8fafc; }
 .card-picker { max-height: 300px; overflow: auto; border: 1px solid var(--rm-line); border-radius: var(--rm-radius-sm); }

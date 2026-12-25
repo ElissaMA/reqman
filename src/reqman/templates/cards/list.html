@@ -130,24 +130,40 @@
 });
 
 // ===== AMRO 全量检查工卡版本（v3.6.0） =====
+var existingFullVersionReport = {
+    finishedAt: {{ ((amro_last_query.finished_at or '')[:16]) | tojson }},
+    hasReport: {{ 'true' if amro_last_query and amro_last_query.download_url and not (amro_last_query.data and amro_last_query.data.error) else 'false' }}
+};
+
 function amroVerCheck() {
     if (!window.amroRequireLogin()) return;
     var btn = document.getElementById('amroVerCheckBtn');
-    btn.disabled = true;
-    var card = window.QueryCard.run('qCardVersion', '全量检查工卡版本（约 3~15 分钟，后台执行）');
-    fetch('/card/amro-version-check', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-        .then(function(r) { return r.json().then(function(d) { return {code: r.status, d: d}; }); })
-        .then(function(x) {
-            if (x.code === 200 && x.d.success) {
-                pollVersionCheck(card);
-            } else {
+    var startCheck = function() {
+        btn.disabled = true;
+        var card = window.QueryCard.run('qCardVersion', '全量检查工卡版本（约 3~15 分钟，后台执行）');
+        fetch('/card/amro-version-check', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function(r) { return r.json().then(function(d) { return {code: r.status, d: d}; }); })
+            .then(function(x) {
+                if (x.code === 200 && x.d.success) {
+                    pollVersionCheck(card);
+                } else {
+                    btn.disabled = false;
+                    card.fail((x.d && x.d.message) || '启动失败');
+                }
+            }).catch(function() {
                 btn.disabled = false;
-                card.fail((x.d && x.d.message) || '启动失败');
-            }
-        }).catch(function() {
-            btn.disabled = false;
-            card.fail('启动失败');
-        });
+                card.fail('启动失败');
+            });
+    };
+    if (existingFullVersionReport.hasReport && existingFullVersionReport.finishedAt) {
+        window.confirmModal({
+            title: '已有工卡改版清单',
+            body: '已有 ' + existingFullVersionReport.finishedAt + ' 完成的工卡改版清单可在本页下载。是否再次进行全量版本检查？确认后将开始新的检查。',
+            okText: '再次检查'
+        }).then(function(ok) { if (ok) startCheck(); });
+        return;
+    }
+    startCheck();
 }
 
 // 从按钮 data-* 读取待作废清单（避免 tojson 直接注入 onclick 属性导致截断/注入）

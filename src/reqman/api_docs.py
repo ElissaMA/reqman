@@ -108,18 +108,6 @@ ENDPOINTS = {
                     "400": {"description": "上传失败（无文件/格式错误/解析失败）"},
                 }
             },
-            {
-                "path": "/packages/<package_id>/rematch",
-                "method": "POST",
-                "summary": "重新匹配工作包",
-                "parameters": [
-                    {"name": "package_id", "in": "path", "required": True, "schema": {"type": "string"}},
-                ],
-                "responses": {
-                    "200": {"description": "重新匹配完成"},
-                    "404": {"description": "工作包不存在"},
-                }
-            },
         ]
     },
     "generate": {

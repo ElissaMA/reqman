@@ -176,7 +176,7 @@ def _gx_to_matched(card: dict) -> dict:
 
 
 def apply_match(pkg_data: dict, store, service) -> dict:
-    """执行匹配并写回派生字段 —— 全系统唯一匹配入口（仅「重新匹配」调用）。
+    """执行匹配并写回派生字段 —— 预览自动刷新与手动重匹配共用的计算入口。
 
     导入只存原始清单行；此处集中完成匹配、未确认工卡归入新工卡区，
     以及 cancelled_count / routine_count / other_count / is_matched / generated_at 统计。
@@ -221,4 +221,11 @@ def apply_match(pkg_data: dict, store, service) -> dict:
     pkg_data["other_count"] = sum(1 for i in all_items if i.get("source") == "其他")
     pkg_data["is_matched"] = True
     pkg_data["generated_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+    return pkg_data
+
+
+def rematch_and_save(pkg_data: dict, store, service) -> dict:
+    """按当前本地数据重新匹配并持久化工作包；打开预览时调用。"""
+    apply_match(pkg_data, store, service)
+    store.save_work_package(pkg_data)
     return pkg_data

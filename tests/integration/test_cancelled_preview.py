@@ -11,9 +11,9 @@ AJAX = {"X-Requested-With": "XMLHttpRequest"}
 
 
 def _rematch(client, package_id):
-    """匹配只在「重新匹配」时发生：预览/下载前必须先匹配。"""
-    resp = client.post(f"/packages/{package_id}/rematch", headers=AJAX)
-    assert resp.status_code == 200 and resp.get_json()["success"]
+    """打开预览即按当前本地数据自动重新匹配。"""
+    resp = client.get(f"/generate?package_id={package_id}")
+    assert resp.status_code == 200
     return resp
 
 
@@ -101,21 +101,19 @@ def test_condition_revoked_preview_and_export_exclusion(client, store):
         wb.close()
 
 
-def test_unmatched_package_preview_is_blocked(client, store):
-    """未匹配工作包访问预览不触发匹配，返回 409 提示先重新匹配。"""
+def test_unmatched_package_preview_auto_rematches(client, store):
+    """未匹配工作包打开预览时自动匹配并保存，不再要求手动重新匹配。"""
     item = package_items([_amro_row("CACHE-CANCEL-1", "缓存撤销", condition="D")], [])["all_items"][0]
     pkg = store.save_work_package(_package([item], "未匹配预览测试包"))
 
-    resp = client.get(f"/generate?package_id={pkg['package_id']}", headers=AJAX)
-    assert resp.status_code == 409
-    assert resp.get_json()["error_code"] == "PACKAGE_NOT_MATCHED"
-
-    html = client.get(f"/generate?package_id={pkg['package_id']}").get_data(as_text=True)
-    assert "工作包尚未匹配" in html
-
+    resp = client.get(f"/generate?package_id={pkg['package_id']}")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "缓存撤销" in html
     saved = store.get_work_package(pkg["package_id"])
-    assert not saved.get("matched")           # 预览不得落库匹配结果
-    assert not saved.get("is_matched")
+    assert saved.get("is_matched") is True
+    assert saved.get("matched") is not None
+    assert saved.get("cancelled") is not None
 
 
 def test_legacy_amro_rematch_matches_without_amro_refresh(client, store, monkeypatch):
@@ -132,7 +130,6 @@ def test_legacy_amro_rematch_matches_without_amro_refresh(client, store, monkeyp
     pkg = store.save_work_package({**old_pkg, "source": "AMRO", "is_matched": True,
                                    "matched": [old_item], "new_cards": [], "cancelled": []})
     package_id = pkg["package_id"]
-    headers = {"X-Requested-With": "XMLHttpRequest"}
 
     def _no_amro(*args, **kwargs):
         raise AssertionError("重新匹配不应访问 AMRO")
@@ -141,9 +138,7 @@ def test_legacy_amro_rematch_matches_without_amro_refresh(client, store, monkeyp
     monkeypatch.setattr(amro_sync, "list_amro_packages", _no_amro)
     monkeypatch.setattr(amro_sync, "fetch_amro_package_items", _no_amro)
 
-    rematch = client.post(f"/packages/{package_id}/rematch", headers=headers)
-    assert rematch.status_code == 200 and rematch.get_json()["success"]
-    assert rematch.get_json()["message"] == "重新匹配完成"
+    _rematch(client, package_id)
     saved = store.get_work_package(package_id)
     assert saved["package_id"] == package_id
     assert saved["is_matched"] is True
@@ -262,4 +257,3 @@ def test_revoked_card_excluded_from_reference_manuals(store):
     urls = [m["chapter"] for group in collect_manuals(store, pkg, "发动机") for m in group["manuals"]]
     assert any("71-13-00-010" in u for u in urls)      # 正常卡手册保留
     assert not any("itemId=CX" in u for u in urls)      # 撤销卡手册剔除
-

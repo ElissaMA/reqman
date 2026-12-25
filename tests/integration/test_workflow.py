@@ -155,38 +155,6 @@ class TestUploadWorkPackage:
 class TestMatchAndGenerate:
     """匹配和生成流程测试"""
 
-    def test_rematch_existing_package(self, prefilled_app, prefilled_client, store):
-        """上传后重���匹配已存在的工包"""
-        # 先上传一个工作包
-        excel_data = _make_mock_excel([
-            {"task_code": "ENG-001", "task_name": "发动机检查",
-             "category": "发动机", "task_type": "A"},
-        ])
-        data = {
-            "routine_file": (io.BytesIO(excel_data), "routine.xlsx"),
-            "confirm_replace": "1",
-        }
-        prefilled_client.post("/upload", data=data)
-        all_pkgs = store.get_work_packages()
-        pkg = all_pkgs[0] if all_pkgs else None
-        pkg_id = str(pkg.get("id", len(all_pkgs))) if pkg else "1"
-
-        resp = prefilled_client.post(f"/packages/{pkg_id}/rematch",
-                                      headers={"X-Requested-With": "XMLHttpRequest"})
-        if resp.status_code == 200:
-            data = resp.get_json()
-            assert data["success"] is True
-        # 404 也可能（包无id字段），取决于store实现
-
-    def test_rematch_nonexistent(self, prefilled_client):
-        """重新匹配不存在的工作包"""
-        resp = prefilled_client.post("/packages/9999/rematch",
-                                      headers={"X-Requested-With": "XMLHttpRequest"})
-        assert resp.status_code == 404
-        data = resp.get_json()
-        assert data["success"] is False
-        assert data["error_code"] == "NOT_FOUND"
-
     def test_generate_preview_no_package(self, client):
         """生成预览缺少package_id参数"""
         # AJAX
@@ -208,7 +176,7 @@ class TestMatchAndGenerate:
         assert data["success"] is False
 
     def test_generate_preview_with_package(self, prefilled_app, prefilled_client, store):
-        """上传后未匹配：预览被拦截并提示；「重新匹配」后预览正常。"""
+        """上传后首次打开预览自动匹配；之后 HTML/AJAX 预览均正常。"""
         excel_data = _make_mock_excel([
             {"task_code": "ENG-001", "task_name": "发动机检查",
              "category": "发动机", "task_type": "A"},
@@ -223,24 +191,17 @@ class TestMatchAndGenerate:
         pkg_id = str(pkgs[0]["package_id"])
         ajax = {"X-Requested-With": "XMLHttpRequest"}
 
-        # 上传只存原始清单：预览不触发匹配，返回 409
+        # 上传只存原始清单；打开预览时自动完成匹配
         assert store.get_work_package(pkg_id).get("is_matched") is False
-        blocked = prefilled_client.get(f"/generate?package_id={pkg_id}", headers=ajax)
-        assert blocked.status_code == 409
-        assert blocked.get_json()["error_code"] == "PACKAGE_NOT_MATCHED"
-        assert store.get_work_package(pkg_id).get("is_matched") is False
-
-        # 点击「重新匹配」后才匹配成功
-        rematch = prefilled_client.post(f"/packages/{pkg_id}/rematch", headers=ajax)
-        assert rematch.status_code == 200
+        preview = prefilled_client.get(f"/generate?package_id={pkg_id}", headers=ajax)
+        assert preview.status_code == 200
+        assert preview.get_json()["success"] is True
         assert store.get_work_package(pkg_id)["is_matched"] is True
 
-        ok = prefilled_client.get(f"/generate?package_id={pkg_id}", headers=ajax)
-        assert ok.status_code == 200 and ok.get_json()["success"] is True
         assert prefilled_client.get(f"/generate?package_id={pkg_id}").status_code == 200
 
     def test_generate_post_excel(self, prefilled_app, prefilled_client, store):
-        """提交生成表单，下载xlsx文件（需先重新匹配）"""
+        """提交生成表单，下载 xlsx 文件（打开预览自动匹配后）"""
         excel_data = _make_mock_excel([
             {"task_code": "ENG-001", "task_name": "发动机检查",
              "category": "发动机", "task_type": "A"},
@@ -254,14 +215,13 @@ class TestMatchAndGenerate:
             return
         pkg_id = str(pkgs[0]["package_id"])
 
-        # 未匹配时下载被拦截
+        # 未打开预览自动匹配前，直接 POST 导出仍被拦截
         unready = prefilled_client.post("/generate", data={"package_id": pkg_id},
                                         headers={"X-Requested-With": "XMLHttpRequest"})
         assert unready.status_code == 409
 
-        # 匹配后生成 Excel
-        prefilled_client.post(f"/packages/{pkg_id}/rematch",
-                              headers={"X-Requested-With": "XMLHttpRequest"})
+        # 打开预览完成自动匹配后生成 Excel
+        prefilled_client.get(f"/generate?package_id={pkg_id}")
         resp = prefilled_client.post("/generate", data={
             "package_id": pkg_id,
             "date": "2026.07.22",

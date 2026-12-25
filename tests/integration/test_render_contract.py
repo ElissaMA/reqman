@@ -465,7 +465,7 @@ class TestPreviewManualsEndToEnd:
                            "task_type": "RST", "source": "例行"}],
         })
         pid = pkg["package_id"]
-        assert client.post(f"/packages/{pid}/rematch", headers=AJAX).status_code == 200
+        assert client.get(f"/generate?package_id={pid}").status_code == 200
 
         resp = client.get("/generate/manuals-summary",
                           query_string={"package_id": pid}, headers=AJAX)
@@ -492,7 +492,7 @@ class TestPreviewManualsEndToEnd:
                            "task_type": "RST", "source": "例行"}],
         })
         pid = pkg["package_id"]
-        client.post(f"/packages/{pid}/rematch", headers=AJAX)
+        client.get(f"/generate?package_id={pid}")
         html = client.get(f"/generate?package_id={pid}").get_data(as_text=True)
         assert 'id="manualExportBtn"' in html
         assert 'id="manualCategoryMenu"' in html
@@ -543,7 +543,7 @@ class TestPreviewWorkNameUsesSetName:
             ],
         })
         pid = pkg["package_id"]
-        assert client.post(f"/packages/{pid}/rematch", headers=AJAX).status_code == 200
+        assert client.get(f"/generate?package_id={pid}").status_code == 200
         return pid
 
     def test_spare_shows_group_name(self, client, store):

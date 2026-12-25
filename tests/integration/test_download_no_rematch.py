@@ -1,7 +1,7 @@
-"""下载类端点不得触发重新匹配：点击下载后工作包匹配结果必须保持原样。
+"""导出 POST 不独立重算匹配；预览 GET 是打开工作包时的自动刷新入口。
 
-用「matched 与 all_items 故意不一致」的工作包作为探针：若下载路径偷偷重新匹配，
-matched 会被按 all_items 重建，数量必然变化，测试即可发现。
+用「matched 与 all_items 故意不一致」的工作包作为探针：直接调用导出 POST 时，
+导出路径不应二次 apply_match；正常 UI 流程会先由预览 GET 刷新并保存匹配快照。
 """
 
 import copy
@@ -118,12 +118,14 @@ def test_unmatched_package_downloads_do_not_auto_match(client, store):
         assert not after["matched"], f"{url} 落库了匹配结果"
 
 
-def test_only_rematch_changes_match_state(client, store):
-    """唯一能改变匹配结果的入口是「重新匹配」。"""
+def test_preview_get_refreshes_match_state(client, store):
+    """打开预览 GET 会按最新本地数据重建匹配结果。"""
     pkg = _stale_matched_package(store)
     package_id = pkg["package_id"]
     assert len(store.get_work_package(package_id)["matched"]) == 1
 
-    resp = client.post(f"/packages/{package_id}/rematch", headers=AJAX)
-    assert resp.status_code == 200 and resp.get_json()["success"]
-    assert len(store.get_work_package(package_id)["matched"]) != 1   # 重新匹配后已重建
+    resp = client.get(f"/generate?package_id={package_id}")
+    assert resp.status_code == 200
+    after = _snapshot(store, package_id)
+    assert after["is_matched"] is True
+    assert len(after["matched"]) != 1

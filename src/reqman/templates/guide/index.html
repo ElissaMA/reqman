@@ -54,9 +54,9 @@
             <li><strong>① 准备</strong><p>配置工具包 → 点页面右上角「登录 AMRO」完成登录。</p></li>
             <li><strong>② 维护基础数据</strong><p>「数据管理」维护飞机信息、工卡信息、工卡组信息（含工具 / 航材 / 参考手册）。</p></li>
             <li><strong>③ 导入工作包</strong><p><span class="guide-pill guide-pill-green">主方式</span> 工作包页 →「从 AMRO 查询工作包」→「查询工作包」→ 目标行「导入」。</p><p class="guide-muted"><span class="guide-pill guide-pill-gray">备用</span> 上传工作清单（例行清单 / 其他清单 <code>.xlsx</code>）→「上传并匹配」。</p></li>
-            <li><strong>④ 匹配并预览</strong><p>在「已导入工作包」点该行「重新匹配」→ 点该行进入「需求单预览」→ 按需导出。</p></li>
+            <li><strong>④ 匹配并预览</strong><p>在「已导入工作包」点击该工作包行进入「需求单预览」；打开预览时会自动重新匹配，随后按需导出。</p></li>
         </ol>
-        <p class="guide-callout"><strong>记住：</strong>改完基础数据后，回「工作包」点「重新匹配」，预览和导出才会用上新数据。</p>
+        <p class="guide-callout"><strong>记住：</strong>改完基础数据后，回「工作包」重新点击该工作包行打开预览，系统会自动重新匹配，预览和导出即用上新数据。</p>
     </section>
 
     {# ============ 模块 1：参考手册（录入 → 首次配置 → 导出） ============ #}
@@ -102,7 +102,7 @@
 
         <h3 id="guide-manual-export" class="guide-subhead">3. 导出</h3>
         <ol class="guide-steps">
-            <li><strong>进入需求单预览</strong><p>工作包已导入并点过「重新匹配」后，在「已导入工作包」点该包行进入「需求单预览」。</p></li>
+            <li><strong>进入需求单预览</strong><p>工作包导入后，在「已导入工作包」直接点击该包行进入「需求单预览」；打开时自动重新匹配。</p></li>
             <li><strong>选择专业</strong><p>点顶部「下载参考手册」→ 下拉显示各专业的手册条数（0 条置灰，不能点）→ 选一个专业。</p></li>
             <li><strong>等待本地窗口导出</strong><p>浏览器会唤起本地导出工具并弹出窗口，按窗口提示等待完成即可。</p></li>
         </ol>
@@ -134,9 +134,9 @@
 
         <h3 class="guide-subhead">导出步骤</h3>
         <ol class="guide-steps">
-            <li><strong>准备已匹配的工作包</strong><p><span class="guide-pill guide-pill-green">主方式</span> 「工作包」→「从 AMRO 查询工作包」→「查询工作包」→ 目标行「导入」。<br><span class="guide-muted"><span class="guide-pill guide-pill-gray">备用</span> 上传工作清单：分别选择 / 拖拽「例行清单」「其他清单」<code>.xlsx</code> →「上传并匹配」。</span></p><p>导入后在「已导入工作包」点该行「重新匹配」。</p></li>
+            <li><strong>准备已匹配的工作包</strong><p><span class="guide-pill guide-pill-green">主方式</span> 「工作包」→「从 AMRO 查询工作包」→「查询工作包」→ 目标行「导入」。<br><span class="guide-muted"><span class="guide-pill guide-pill-gray">备用</span> 上传工作清单：分别选择 / 拖拽「例行清单」「其他清单」<code>.xlsx</code> →「上传并匹配」。</span></p><p>导入后在「已导入工作包」直接点击该工作包行，打开预览时自动重新匹配。</p></li>
             <li><strong>进入需求单预览</strong><p>在「已导入工作包」点工作包行，进入「需求单预览」。</p></li>
-            <li><strong>核对工具 / 航材</strong><p>查看「工具区预览」「航材区预览」「备用工具航材」；有缺项先到「工卡信息 / 工卡组信息」补齐并保存，再回工作包点「重新匹配」，重新进入预览。</p></li>
+            <li><strong>核对工具 / 航材</strong><p>查看「工具区预览」「航材区预览」「备用工具航材」；有缺项先到「工卡信息 / 工卡组信息」补齐并保存，再回工作包重新点击该工作包行打开预览。</p></li>
             <li><strong>下载借用清单</strong><p>点顶部导出条：<span class="guide-btn-chip">下载工具借用清单</span> → 《定检中队零散工具借用清单（B-机号 描述）日期.xlsx》；<span class="guide-btn-chip">下载开封航化借用清单</span> → 《定检中队开封航化借用清单（B-机号 描述）日期.xlsx》。文件保存在浏览器默认下载目录。</p></li>
         </ol>
 
@@ -153,7 +153,7 @@
         </div>
         <div class="guide-callout guide-callout-warn"><strong>易错点：</strong>
             <ul class="guide-bullets">
-                <li>在「工卡信息 / 工卡组信息」改完工具或航材后，必须回「工作包」点「重新匹配」，否则预览和借用清单仍是旧结果。</li>
+                <li>在「工卡信息 / 工卡组信息」改完工具或航材后，必须回「工作包」重新点击该工作包行打开预览，系统会自动重新匹配，否则预览和借用清单仍是旧结果。</li>
                 <li>借用清单的机号、描述、日期取自工作包本身；预览页「工作包信息」里的临时修改只用于本次「下载需求单」，不改借用清单表头。需要更正时，请修正原始工作清单后重新导入 / 上传。</li>
             </ul>
         </div>
@@ -199,6 +199,7 @@
         <h3 class="guide-subhead">作废工卡</h3>
         <ul class="guide-bullets">
             <li>版本检查发现 AMRO 查无的工卡只进报告，<strong>人工确认后才移到作废工卡</strong>，不会自动作废。</li>
+            <li>已有改版清单时再次点击版本检查会提示上次完成时间；取消不检查、不自动下载，确认后才重新生成，逐包最新结果会覆盖当前报告。</li>
             <li>作废工卡页可查看、编辑（弹窗内保存修改）；「恢复」后回到工卡清单并标记待复核；「删除」是彻底删除，<strong>不可恢复</strong>。</li>
             <li>作废工卡不参与匹配，也不出现在任何导出清单中。</li>
         </ul>
@@ -209,7 +210,7 @@
             <li>可按操作类型（新增 / 修改 / 删除 / 作废 / 恢复 / 改版）、目标类型（工卡 / 工卡组 / 飞机信息）、变更字段、起止日期筛选；人工日志显示变更字段名，改版日志显示完整旧值 → 新值。</li>
             <li>点行查看目标详情；已删除的记录会附变更摘要。工卡列表自身的关键词搜索仍在列表页使用，与日志筛选无关。</li>
         </ul>
-        <p class="guide-callout"><strong>改完基础数据后：</strong>回到「工作包」点该工作包的「重新匹配」，再进入「需求单预览」查看或导出。</p>
+        <p class="guide-callout"><strong>改完基础数据后：</strong>回到「工作包」重新点击该工作包行打开预览，系统会自动重新匹配并查看或导出。</p>
     </section>
 
     {# ============ 速查 / 常见问题 ============ #}
@@ -227,7 +228,7 @@
                     <tr><td>登录 AMRO</td><td>页面右上角</td><td>登录 AMRO</td></tr>
                     <tr><td>导入工作包（主方式）</td><td>工作包</td><td>从 AMRO 查询工作包 → 查询工作包 → 选目标行「导入」</td></tr>
                     <tr><td>上传工作清单（备用）</td><td>工作包</td><td>选择例行清单 / 其他清单 → 上传并匹配</td></tr>
-                    <tr><td>让新数据生效</td><td>工作包</td><td>「已导入工作包」该行点「重新匹配」</td></tr>
+                    <tr><td>让新数据生效</td><td>工作包</td><td>「已导入工作包」点击工作包行打开预览（自动重新匹配）</td></tr>
                     <tr><td>新增 / 修改工卡</td><td>数据管理 → 工卡信息</td><td>新增工卡 / 点行 → 编辑 → 保存</td></tr>
                     <tr><td>导出工具借用清单</td><td>需求单预览</td><td>下载工具借用清单</td></tr>
                     <tr><td>导出开封航化借用清单</td><td>需求单预览</td><td>下载开封航化借用清单</td></tr>
@@ -240,9 +241,9 @@
 
         <div class="guide-faq-list">
             <details class="guide-faq-item"><summary>为什么第一次使用要先配置工具包、再登录 AMRO？</summary><p>AMRO 查询 / 导入与参考手册导出都依赖本机工具包的本地协议和运行环境。按页首「先做这一步」装好一次，之后点右上角「登录 AMRO」即可；换电脑或重装系统需要重新配置。</p></details>
-            <details class="guide-faq-item"><summary>AMRO 查不到目标工作包怎么办？</summary><p>改用备用方式上传工作清单：在「工作包」页选择「例行清单 / 其他清单」<code>.xlsx</code> →「上传并匹配」，再在「已导入工作包」点该行「重新匹配」。</p></details>
-            <details class="guide-faq-item"><summary>为什么清单里没有我刚加的工具 / 航材？</summary><p>依次检查：① 改完工卡 / 工卡组后是否回工作包点了「重新匹配」；② 使用类型是否为「检查有问题领用」（属于备用区，不进借用清单）；③ 航化项备注里是否写了「开封航化」；④ 是否属于模板已预印的通用 / 常用项（自动跳过）。</p></details>
-            <details class="guide-faq-item"><summary>改完数据，需求单预览怎么没变化？</summary><p>「重新匹配」才会用最新数据库和工卡状态刷新匹配结果：回「工作包」点该工作包行的「重新匹配」，再重新进入「需求单预览」。</p></details>
+            <details class="guide-faq-item"><summary>AMRO 查不到目标工作包怎么办？</summary><p>改用备用方式上传工作清单：在「工作包」页选择「例行清单 / 其他清单」<code>.xlsx</code> →「上传并匹配」，再在「已导入工作包」点击该工作包行打开预览。</p></details>
+            <details class="guide-faq-item"><summary>为什么清单里没有我刚加的工具 / 航材？</summary><p>依次检查：① 改完工卡 / 工卡组后是否重新点击工作包行打开预览触发自动重新匹配；② 使用类型是否为「检查有问题领用」（属于备用区，不进借用清单）；③ 航化项备注里是否写了「开封航化」；④ 是否属于模板已预印的通用 / 常用项（自动跳过）。</p></details>
+            <details class="guide-faq-item"><summary>改完数据，需求单预览怎么没变化？</summary><p>重新打开工作包预览会自动用最新数据库和工卡状态刷新匹配结果：回「工作包」点击该工作包行即可。</p></details>
             <details class="guide-faq-item"><summary>为什么工卡的改版原因 / 修订内容不能改？</summary><p>它们由 AMRO 工卡版本检查自动同步，在详情和编辑页只读展示；需要更新时请等待或执行「检查工卡版本」。</p></details>
             <details class="guide-faq-item"><summary>点「下载参考手册」没反应 / 提示环境未就绪 / 找不到 Access code？</summary><p>重新下载配置工具包 → 解压到固定目录 → 双击 <code>register_protocol.bat</code>；「环境未就绪」通常是首次安装未完成，请联网后重跑；「找不到 Access code」请重新下载工具包（口令已内置，勿转发工具包）。</p></details>
             <details class="guide-faq-item"><summary>作废工卡的「恢复」和「删除」有什么区别？</summary><p>「恢复」把作废卡移回工卡清单并标记待复核，可继续使用；「删除」是彻底删除，不可恢复。</p></details>

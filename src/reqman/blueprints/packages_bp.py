@@ -17,7 +17,7 @@ from ..services import amro_sync
 from ..services.connectors import amro
 from ..services.connectors.amro import AmroSessionExpired
 from ..services.work_package_artifacts import delete_work_package_artifacts, delete_work_package_tree
-from ..services.work_package_matcher import apply_match, is_cancelled_item
+from ..services.work_package_matcher import is_cancelled_item
 from ..services.worklist_parser import WorklistError, merge_aircraft_info, parse_worklist
 from ..utils.dates import fmt_date10
 from ..utils.error_handlers import NotFoundError, ValidationError, is_ajax
@@ -54,6 +54,20 @@ def _work_package_summary(wp: dict) -> dict:
         "source": wp.get("source") or ("AMRO" if info.get("package") else "UPLOAD"),
         "revnr": info.get("package") or "",
     }
+
+
+def _package_version_report_info(package_id: str) -> dict:
+    """只读返回逐包版本检查报告的最近生成时间，供前端重复检查确认。"""
+    report_path = OUTPUT_DIR / f"amro_pkg_version_report_{package_id}.xlsx"
+    try:
+        if not report_path.is_file():
+            return {}
+        finished_at = datetime.fromtimestamp(
+            report_path.stat().st_mtime, ZoneInfo("Asia/Shanghai")
+        ).strftime("%Y-%m-%d %H:%M")
+        return {"version_report_finished_at": finished_at}
+    except OSError:
+        return {}
 
 
 def _replace_confirmation_response(exc: WorkPackageReplaceConfirmationRequired):
@@ -135,6 +149,7 @@ def upload():
         wp["cancelled_count"] = sum(
             1 for item in wp.get("all_items", []) if is_cancelled_item(item)
         )
+        wp.update(_package_version_report_info(wp.get("package_id", "")))
         filtered.append(wp)
 
     # 工作包版本检查待人工确认作废清单（仍在用的卡才显示，确认后自动消失）
@@ -232,7 +247,7 @@ def _handle_upload_post():
 
 
 def _persist_package(store, package_data: dict, *, confirm_replace: bool = False) -> dict:
-    """工作包入库：只保存原始清单行，匹配与派生统计延后到「重新匹配」。
+    """工作包入库：只保存原始清单行，打开预览时再执行本地匹配与派生统计。
 
     同机号同描述已有旧包时，必须 confirm_replace=True 才整组覆盖。
     """
@@ -264,28 +279,6 @@ def _persist_package(store, package_data: dict, *, confirm_replace: bool = False
     else:
         store.save_work_package(package_data)
     return package_data
-
-
-@packages_bp.route("/packages/<package_id>/rematch", methods=["POST"])
-def package_rematch(package_id):
-    """重新匹配工作包中的工卡（数据库更新后刷新匹配状态）"""
-    store = current_app.extensions['store']
-    pkg_data = store.get_work_package(package_id)
-    if not pkg_data:
-        raise NotFoundError("工作包不存在")
-
-    service = current_app.extensions['card_service']
-    pkg_data = apply_match(pkg_data, store, service)
-    try:
-        store.save_work_package(pkg_data)
-    except WorkPackageLimitError as e:
-        return api_error(str(e), "PKG_LIMIT_REACHED", 409)
-
-    message = "重新匹配完成"
-    if is_ajax():
-        return api_success(message=message)
-    flash(message, "success")
-    return redirect("/upload")
 
 
 def _amro_err(kind, exc=None):
@@ -383,7 +376,7 @@ def amro_package_fetch():
         logger.exception("AMRO 工作包 %s 导入失败", revnr)
         return _amro_err("amro", e)
     message = (f"工作包 {revnr} 已导入：共 {summary['items']} 张工卡"
-               "（请点击「重新匹配」后查看预览）")
+               "（点击工作包行打开预览时会自动匹配）")
     return api_success(data=summary, message=message)
 
 

@@ -104,7 +104,7 @@ def persist_amro_package(store, package_data: dict, *, confirm_replace: bool = F
     """AMRO 直读入库：只保存原始工卡行，不做匹配、不算派生统计。
 
     匹配与 cancelled_count/routine_count/other_count 等派生字段一律由
-    「重新匹配」触发（work_package_matcher.apply_match），导入不超前执行工作。
+    打开预览时由 work_package_matcher.apply_match 自动匹配，导入不超前执行工作。
     同机号同描述已有旧包时，必须由调用方传入 confirm_replace=True 才整组覆盖。
     """
     all_items = package_data.get("all_items", [])
@@ -160,7 +160,7 @@ async def fetch_amro_package_items(client, cookies, revnr, *, fetch=None,
 
 async def import_amro_package(store, client, cookies, revnr, service=None, *, fetch=None,
                               header_row: dict | None = None, confirm_replace: bool = False) -> dict:
-    """拉两份 AMRO 工作包详情 → 入库 → 摘要；匹配延后到预览或重新匹配。
+    """拉两份 AMRO 工作包详情 → 入库 → 摘要；匹配延后到打开预览时自动执行。
 
     工卡状态 CONDITION 尽力标注：正常工作包不标注状态，缺失按「未撤销」入库；
     撤销仍要求显式证据（备注含「撤销」或 CONDITION∈{D,CX}）。
