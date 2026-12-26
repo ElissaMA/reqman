@@ -520,17 +520,32 @@ window.replaceTableRows = function (tableId, items, addRowFn, fillFn) {
             if (body) body.textContent = options.body || '确认执行此操作？';
             ok.textContent = options.okText || '确认';
             ok.className = 'btn btn-sm ' + (options.danger ? 'btn-danger' : 'btn-primary');
+
+            var settled = false;
+            var bsModal = bootstrap.Modal.getOrCreateInstance(modal);
+
             function cleanup() {
-                ok.removeEventListener('click', onOk);
-                cancel.removeEventListener('click', onCancel);
-                modal.removeEventListener('hidden.bs.modal', onCancel);
+                ok.removeEventListener('click', onOkClick);
+                cancel.removeEventListener('click', onCancelClick);
+                modal.removeEventListener('hidden.bs.modal', onModalHidden);
             }
-            function onOk() { cleanup(); resolve(true); bootstrap.Modal.getOrCreateInstance(modal).hide(); }
-            function onCancel() { cleanup(); resolve(false); }
-            ok.addEventListener('click', onOk);
-            cancel.addEventListener('click', onCancel);
-            modal.addEventListener('hidden.bs.modal', onCancel);
-            bootstrap.Modal.getOrCreateInstance(modal).show();
+
+            function finish(result, hideModal) {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(result);
+                if (hideModal) bsModal.hide();
+            }
+
+            function onOkClick() { finish(true, true); }
+            function onCancelClick() { finish(false, true); }
+            function onModalHidden() { finish(false, false); }
+
+            ok.addEventListener('click', onOkClick);
+            cancel.addEventListener('click', onCancelClick);
+            modal.addEventListener('hidden.bs.modal', onModalHidden);
+            bsModal.show();
         });
     };
 

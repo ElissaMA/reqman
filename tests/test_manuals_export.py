@@ -1272,6 +1272,54 @@ class TestDuplicateManualNaming:
         assert material_base_code("03ABA1（A320）") == "03ABA1"
         assert material_base_code("") == ""
 
+    def test_login_page_detects_password_frame(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "airnav_pdf"))
+        from amro_material import _is_login_page
+
+        class FakeLocator:
+            def __init__(self, visible):
+                self.visible = visible
+
+            @property
+            def first(self):
+                return self
+
+            def is_visible(self, timeout=0):
+                return self.visible
+
+        class FakeFrame:
+            def __init__(self, url, password_visible):
+                self.url = url
+                self.password_visible = password_visible
+
+            def locator(self, selector):
+                return FakeLocator(self.password_visible)
+
+        class FakePage:
+            url = "https://me.sichuanair.com/views/home.shtml"
+
+            def __init__(self):
+                self.frames = [
+                    FakeFrame("https://me.sichuanair.com/views/home.shtml", False),
+                    FakeFrame("https://me.sichuanair.com/login-frame", True),
+                ]
+
+        assert _is_login_page(FakePage()) is True
+
+        class LoggedInPage(FakePage):
+            def __init__(self):
+                self.frames = [FakeFrame("https://me.sichuanair.com/views/home.shtml", False)]
+
+        assert _is_login_page(LoggedInPage()) is False
+
+    def test_material_menu_timeout_and_diagnostics_contract(self):
+        root = Path(__file__).resolve().parents[1]
+        src = (root / "tools" / "airnav_pdf" / "amro_material.py").read_text(encoding="utf-8")
+        assert "MENU_CLICK_TIMEOUT_MS = 8000" in src
+        assert "INVENTORY_READY_TIMEOUT_S = 15" in src
+        assert "_frame_diagnostics" in src
+
 
     def test_amro_easyui_query_flow_strings(self):
         root = Path(__file__).resolve().parents[1]

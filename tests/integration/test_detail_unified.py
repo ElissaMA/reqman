@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ROOT / "src" / "reqman" / "templates"
 CARDS = TEMPLATES / "cards"
 DETAIL_JS = ROOT / "src" / "reqman" / "static" / "js" / "detail.js"
+REQMAN_JS = ROOT / "src" / "reqman" / "static" / "js" / "reqman.js"
 
 PAGES = ["list.html", "sets.html", "cancelled.html", "aircraft.html", "logs.html"]
 
@@ -99,6 +100,18 @@ class TestSharedModal:
         base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
         m = re.search(r'<button[^>]*id="detailRestoreBtn"[^>]*>', base)
         assert m and "d-none" in m.group(0), "恢复按钮应默认隐藏"
+
+    def test_global_confirm_cancel_closes_modal(self):
+        """公共确认框取消必须 resolve(false) 并主动关闭，不能只结束 Promise。"""
+        base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
+        js = REQMAN_JS.read_text(encoding="utf-8")
+
+        assert 'id="globalConfirmModal"' in base
+        assert 'data-role="cancel"' in base
+        assert "function onCancelClick() { finish(false, true); }" in js
+        assert "function onModalHidden() { finish(false, false); }" in js
+        assert "if (hideModal) bsModal.hide();" in js
+        assert "var settled = false;" in js
 
 
 class TestCancelledOverrides:

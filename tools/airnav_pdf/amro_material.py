@@ -112,13 +112,17 @@ def _is_login_page(page) -> bool:
         url = page.url or ""
         if "login.shtml" in url or url.rstrip("/").endswith("/login"):
             return True
+        # AMRO 登录框可能位于 iframe；只检查顶层 page.locator 会漏检。
         # 不使用正文“登 录/LOGIN”宽泛匹配：AMRO 内部页也可能有登录/退出字样。
-        # 只有可见密码框才按登录表单处理；登录页 URL 已在上面覆盖。
-        try:
-            if page.locator("input[type='password']").first.is_visible(timeout=800):
-                return True
-        except Exception:  # noqa: BLE001, S110 - 页面切换/无密码框均视为非登录表单
-            pass
+        for frame in page.frames:
+            try:
+                frame_url = frame.url or ""
+                if "login.shtml" in frame_url or frame_url.rstrip("/").endswith("/login"):
+                    return True
+                if frame.locator("input[type='password']").first.is_visible(timeout=250):
+                    return True
+            except Exception:  # noqa: BLE001, S112 - frame 切换/无密码框均视为非登录表单
+                continue
         return False
     except Exception:  # noqa: BLE001 - 登录态探测失败按未登录处理
         return False
@@ -126,6 +130,9 @@ def _is_login_page(page) -> bool:
 
 AMRO_INVENTORY_PATH = "/views/mmpartNumber/mm_partnumber_list.shtml"
 AMRO_INVENTORY_URL = f"{AMRO_WEB_ORIGIN}{AMRO_INVENTORY_PATH}"
+MENU_CLICK_TIMEOUT_MS = 8000
+MENU_EXPAND_WAIT_MS = 500
+INVENTORY_READY_TIMEOUT_S = 15
 
 
 def _inventory_frame(page):
@@ -140,36 +147,108 @@ def _inventory_frame(page):
     return None
 
 
-def _open_inventory_frame(page, timeout_ms: int = 25000):
+def _frame_diagnostics(page) -> dict:
+    """失败时记录安全的页面/frame 上下文；不读取 Cookie、密码或业务响应值。"""
+    diag = {
+        "url": "",
+        "title": "",
+        "ready_state": "",
+        "login_page": False,
+        "frames": [],
+        "menu_counts": {},
+    }
+    try:
+        diag["url"] = page.url or ""
+    except Exception:  # noqa: BLE001, S110
+        pass
+    try:
+        diag["title"] = page.title() or ""
+    except Exception:  # noqa: BLE001, S110
+        pass
+    try:
+        diag["ready_state"] = page.evaluate("document.readyState") or ""
+    except Exception:  # noqa: BLE001, S110
+        pass
+    try:
+        diag["login_page"] = _is_login_page(page)
+    except Exception:  # noqa: BLE001
+        diag["login_page"] = False
+    try:
+        diag["frames"] = [f.url or "" for f in page.frames]
+    except Exception:  # noqa: BLE001, S110
+        pass
+    for name, locator in (
+        ("menu_link", page.locator("a.J_menuItem[href*='mm_partnumber_list']")),
+        ("hangcai_business", page.get_by_text("航材业务", exact=False)),
+        ("inventory_text", page.get_by_text("件号库存管理", exact=False)),
+    ):
+        try:
+            diag["menu_counts"][name] = locator.count()
+        except Exception:  # noqa: BLE001
+            diag["menu_counts"][name] = -1
+    return diag
+
+
+def _open_inventory_frame(page, timeout_ms: int = INVENTORY_READY_TIMEOUT_S * 1000):
     existing = _inventory_frame(page)
     if existing is not None:
         return existing
 
+    started = time.monotonic()
+    deadline = started + timeout_ms / 1000
+
+    def remaining_ms(default_ms: int) -> int:
+        left_s = deadline - time.monotonic()
+        if left_s <= 0:
+            return 200
+        return max(200, min(default_ms, int(left_s * 1000)))
+
     menu_item = page.locator("a.J_menuItem[href*='mm_partnumber_list']").first
     try:
-        menu_item.click(timeout=3000)
+        menu_item.click(timeout=remaining_ms(MENU_CLICK_TIMEOUT_MS))
     except Exception:  # noqa: BLE001 - 航材业务折叠时先展开一级菜单
         try:
-            page.get_by_text("航材业务", exact=False).first.click(timeout=4000)
-            page.wait_for_timeout(700)
-            menu_item.click(timeout=4000)
+            business_menu = page.get_by_text("航材业务", exact=False).first
+            business_menu.wait_for(state="visible", timeout=remaining_ms(MENU_CLICK_TIMEOUT_MS))
+            business_menu.click(timeout=remaining_ms(MENU_CLICK_TIMEOUT_MS))
+            page.wait_for_timeout(min(MENU_EXPAND_WAIT_MS, remaining_ms(MENU_EXPAND_WAIT_MS)))
+            menu_item.wait_for(state="visible", timeout=remaining_ms(MENU_CLICK_TIMEOUT_MS))
+            menu_item.click(timeout=remaining_ms(MENU_CLICK_TIMEOUT_MS))
         except Exception:  # noqa: BLE001 - 最后退回旧的文字菜单点击
-            page.get_by_text("件号库存管理", exact=False).first.click(timeout=4000)
+            try:
+                text_menu = page.get_by_text("件号库存管理", exact=False).first
+                text_menu.wait_for(state="visible", timeout=remaining_ms(MENU_CLICK_TIMEOUT_MS))
+                text_menu.click(timeout=remaining_ms(MENU_CLICK_TIMEOUT_MS))
+            except Exception:  # noqa: BLE001 - 所有菜单入口均不可见/不可点时统一报上下文
+                if _is_login_page(page):
+                    raise RuntimeError(NOT_LOGGED_ERR)
+                diag = _frame_diagnostics(page)
+                raise RuntimeError(
+                    "AMRO 件号库存管理菜单未加载或不可点击；"
+                    f"url={diag['url']} title={diag['title']} ready={diag['ready_state']} "
+                    f"login={diag['login_page']} frames={diag['frames']} counts={diag['menu_counts']}"
+                )
 
-    deadline = time.monotonic() + timeout_ms / 1000
     last_url = page.url
     while time.monotonic() < deadline:
         frame = _inventory_frame(page)
         if frame is not None:
             try:
                 frame.locator("#I_MATER_NO_FLEET + span.textbox.combo").first.wait_for(
-                    state="visible", timeout=8000)
+                    state="visible", timeout=min(8000, remaining_ms(8000)))
             except Exception:  # noqa: BLE001, S110 - frame 已出现但控件仍在渲染，继续轮询
                 pass
             return frame
         last_url = page.url
-        page.wait_for_timeout(500)
-    raise RuntimeError(f"未能从航材业务菜单打开件号库存管理（最后 URL={last_url}）")
+        page.wait_for_timeout(250)
+    if _is_login_page(page):
+        raise RuntimeError(NOT_LOGGED_ERR)
+    diag = _frame_diagnostics(page)
+    raise RuntimeError(
+        f"未能从航材业务菜单打开件号库存管理（最后 URL={last_url}）；"
+        f"title={diag['title']} ready={diag['ready_state']} login={diag['login_page']} "
+        f"frames={diag['frames']} counts={diag['menu_counts']}"
+    )
 
 
 def material_base_code(material_no: str) -> str:
